@@ -80,6 +80,28 @@ def test_trial_creation_anti_repeat_and_utc_expiry_downgrade(client, auth_header
     assert recreated_ent["plan"]["slug"] == "free"
 
 
+def test_free_plan_must_keep_chat_and_phone_control_disabled(client, auth_headers_admin):
+    plans = client.get("/api/v1/admin/plans", headers=auth_headers_admin)
+    assert plans.status_code == 200
+    free_plan = next(plan for plan in plans.json() if plan["slug"] == "free")
+
+    disable_chat = client.patch(
+        f"/api/v1/admin/plans/{free_plan['id']}",
+        headers=auth_headers_admin,
+        json={"feature_permissions": {"ai_chat": False}},
+    )
+    assert disable_chat.status_code == 422
+    assert disable_chat.json()["error"]["code"] == "FREE_CHAT_REQUIRED"
+
+    enable_phone_control = client.patch(
+        f"/api/v1/admin/plans/{free_plan['id']}",
+        headers=auth_headers_admin,
+        json={"feature_permissions": {"phone_control": True}},
+    )
+    assert enable_phone_control.status_code == 422
+    assert enable_phone_control.json()["error"]["code"] == "FREE_PHONE_CONTROL_DISABLED"
+
+
 def test_checkout_reference_cannot_disclose_another_users_payment(client, auth_headers_user_a, auth_headers_user_b):
     client.get("/api/v1/me/entitlements", headers=auth_headers_user_a)
     client.get("/api/v1/me/entitlements", headers=auth_headers_user_b)
