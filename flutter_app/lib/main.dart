@@ -4,9 +4,9 @@ import 'core/theme/app_theme.dart';
 import 'core/auth/auth_session.dart';
 import 'screens/splash/splash_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  AuthSession.instance.restore();
+  await AuthSession.instance.restore();
   runApp(const AIControllerApp());
 }
 
