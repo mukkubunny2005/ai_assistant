@@ -345,7 +345,7 @@ export function ModelsPage() {
             const accessCreds = credentials.filter((c) =>
               (model.accessibleCredentialIds ?? []).includes(c.id),
             );
-            const isAvailable = accessCreds.length > 0 || model.source === 'manual';
+            const isAvailable = model.isGlobalAdminManaged || accessCreds.length > 0 || model.source === 'manual';
 
             return (
               <Card key={model.id}>
@@ -354,10 +354,14 @@ export function ModelsPage() {
                   subtitle={`${prov?.displayName ?? 'Provider'} · ${model.modelIdentifier}`}
                   icon={<Cpu className="h-4 w-4" />}
                   action={
-                    <Switch
-                      checked={model.isEnabled}
-                      onChange={(checked) => void toggleModelEnabled(model, checked)}
-                    />
+                    model.isGlobalAdminManaged ? (
+                      <Badge variant="violet">Platform managed</Badge>
+                    ) : (
+                      <Switch
+                        checked={model.isEnabled}
+                        onChange={(checked) => void toggleModelEnabled(model, checked)}
+                      />
+                    )
                   }
                 />
                 <CardBody className="space-y-3 text-xs">
@@ -378,7 +382,9 @@ export function ModelsPage() {
                     <p className="mb-1 text-[11px] font-medium text-[var(--text-muted)]">
                       Associated API Keys:
                     </p>
-                    {accessCreds.length === 0 ? (
+                    {model.isGlobalAdminManaged ? (
+                      <span className="text-[11px] text-[var(--text-muted)]">Managed securely by the platform administrator</span>
+                    ) : accessCreds.length === 0 ? (
                       <span className="text-[11px] text-[var(--text-muted)]">No mapped key</span>
                     ) : (
                       <div className="flex flex-wrap gap-1">
@@ -419,26 +425,32 @@ export function ModelsPage() {
                   )}
 
                   <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border-subtle)] pt-3">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      loading={testingModelId === model.id}
-                      icon={<FlaskConical className="h-3.5 w-3.5" />}
-                      onClick={() => void testModelNow(model)}
-                    >
-                      Test
-                    </Button>
+                    {!model.isGlobalAdminManaged && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={testingModelId === model.id}
+                          icon={<FlaskConical className="h-3.5 w-3.5" />}
+                          onClick={() => void testModelNow(model)}
+                        >
+                          Test
+                        </Button>
+                      </>
+                    )}
                     <Button size="sm" variant="ghost" onClick={() => setDetailModel(model)}>
                       Details
                     </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon={<Trash2 className="h-3.5 w-3.5 text-rose-400" />}
-                      onClick={() => setConfirmRemoveModel(model)}
-                    >
-                      Remove
-                    </Button>
+                    {!model.isGlobalAdminManaged && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        icon={<Trash2 className="h-3.5 w-3.5 text-rose-400" />}
+                        onClick={() => setConfirmRemoveModel(model)}
+                      >
+                        Remove
+                      </Button>
+                    )}
                   </div>
                 </CardBody>
               </Card>
