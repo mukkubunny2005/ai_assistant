@@ -359,21 +359,31 @@ async def stream_chat_completion(
     max_output_tokens: int | None = None,
     system_instructions: str | None = None,
 ) -> AsyncIterator[str]:
-    conv = get_owned_conversation(db, user_id, conversation_id)
-    _settings_row, provider, model, temp, max_tok, sys_prompt, turns = _resolve_chat_context(
-        db,
-        user_id=user_id,
-        email=email,
-        user_role=user_role,
-        conversation=conv,
-        provider_id_override=provider_id,
-        model_id_override=model_id,
-        temperature_override=temperature,
-        max_tokens_override=max_output_tokens,
-        system_override=system_instructions,
-        streaming=True,
-    )
-    cred, api_key = get_decrypted_key_for_provider(db, user_id, provider, model_id=model.id)
+    try:
+        conv = get_owned_conversation(db, user_id, conversation_id)
+        _settings_row, provider, model, temp, max_tok, sys_prompt, turns = _resolve_chat_context(
+            db,
+            user_id=user_id,
+            email=email,
+            user_role=user_role,
+            conversation=conv,
+            provider_id_override=provider_id,
+            model_id_override=model_id,
+            temperature_override=temperature,
+            max_tokens_override=max_output_tokens,
+            system_override=system_instructions,
+            streaming=True,
+        )
+        cred, api_key = get_decrypted_key_for_provider(
+            db, user_id, provider, model_id=model.id
+        )
+        adapter = get_provider_adapter(provider.provider_type, provider.base_url)
+    except AppError as exc:
+        yield f"data: {json.dumps({'error': str(exc)[:300]})}\\n\\n"
+        return
+    except Exception:
+        yield f"data: {json.dumps({'error': 'Unable to prepare the AI streaming request. Check your AI configuration and try again.'})}\\n\\n"
+        return
 
     user_msg = ChatMessage(
         user_id=user_id,
@@ -393,8 +403,6 @@ async def stream_chat_completion(
         temperature=temp,
         max_output_tokens=max_tok,
     )
-    adapter = get_provider_adapter(provider.provider_type, provider.base_url)
-
     chunks: list[str] = []
     try:
         async for delta in adapter.stream_chat(api_key, payload):
