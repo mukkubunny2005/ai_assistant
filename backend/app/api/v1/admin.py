@@ -763,8 +763,13 @@ def admin_list_providers(
                 "provider_id": m.provider_id,
                 "model_identifier": m.model_identifier,
                 "display_name": m.display_name,
+                "capabilities": m.capabilities,
+                "context_window": m.context_window,
+                "max_output_limit": m.max_output_limit,
                 "is_enabled": m.is_enabled,
                 "is_default": m.is_default,
+                "last_tested_at": m.last_tested_at,
+                "last_error_summary": m.last_error_summary,
                 "allowed_plan_slugs": m.allowed_plan_slugs,
                 "api_keys": model_key_map.get(m.id, []),
             }
