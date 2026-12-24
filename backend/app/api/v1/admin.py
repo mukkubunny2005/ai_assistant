@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.core.errors import AppError, NotFoundError
+from app.core.crypto import encrypt_api_key
 from app.core.rate_limit import enforce_rate_limit
 from app.core.security import AuthenticatedUser, invalidate_user_cache, require_admin
 from app.db.session import get_db, seed_platform_defaults
@@ -815,6 +816,12 @@ class AdminGlobalCredentialCreate(BaseModel):
     api_key: str = Field(min_length=8, max_length=512)
 
 
+class AdminGlobalCredentialUpdate(BaseModel):
+    label: str | None = Field(default=None, min_length=1, max_length=120)
+    api_key: str | None = Field(default=None, min_length=8, max_length=512)
+    is_enabled: bool | None = None
+
+
 class AdminProviderUpdateRequest(BaseModel):
     is_enabled: bool | None = None
     allowed_plan_slugs: list[str] | None = None
@@ -848,6 +855,109 @@ def admin_add_global_provider_credential(
         ip_address=request.client.host if request.client else None,
     )
     return CredentialOut.model_validate(credential)
+
+
+@router.patch("/providers/{provider_id}/credentials/{credential_id}")
+def admin_update_global_provider_credential(
+    provider_id: str,
+    credential_id: str,
+    body: AdminGlobalCredentialUpdate,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    provider = db.get(AIProvider, provider_id)
+    if provider is None or not provider.is_global_admin_managed or provider.user_id != admin.user_id:
+        raise NotFoundError("Global AI provider not found.")
+    credential = (
+        db.query(ApiCredential)
+        .filter(
+            ApiCredential.id == credential_id,
+            ApiCredential.provider_id == provider.id,
+            ApiCredential.user_id == admin.user_id,
+        )
+        .first()
+    )
+    if credential is None:
+        raise NotFoundError("Global provider API key not found.")
+
+    if body.label is not None:
+        credential.label = body.label.strip()
+    if body.api_key is not None:
+        encrypted = encrypt_api_key(body.api_key, admin.user_id, provider.id)
+        credential.encrypted_key = encrypted.ciphertext_b64
+        credential.nonce = encrypted.nonce_b64
+        credential.key_version = encrypted.key_version
+        credential.key_prefix = encrypted.key_prefix
+        credential.key_last4 = encrypted.key_last4
+        credential.validation_status = "unvalidated"
+        credential.last_validated_at = None
+        credential.last_error_summary = None
+        db.query(ApiKeyModelAccess).filter(
+            ApiKeyModelAccess.credential_id == credential.id
+        ).update(
+            {"is_accessible": False, "last_error_summary": "API key was rotated; re-test model access."},
+            synchronize_session=False,
+        )
+    if body.is_enabled is not None:
+        credential.is_enabled = body.is_enabled
+        if not body.is_enabled:
+            db.query(ApiKeyModelAccess).filter(
+                ApiKeyModelAccess.credential_id == credential.id
+            ).update(
+                {"is_accessible": False, "last_error_summary": "API key disabled by administrator."},
+                synchronize_session=False,
+            )
+    db.commit()
+    db.refresh(credential)
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="ADMIN_GLOBAL_PROVIDER_CREDENTIAL_UPDATED",
+        target_type="api_credentials",
+        target_id=credential.id,
+        details=body.model_dump(exclude_unset=True, exclude={"api_key"}),
+        ip_address=request.client.host if request.client else None,
+    )
+    return CredentialOut.model_validate(credential)
+
+
+@router.delete("/providers/{provider_id}/credentials/{credential_id}", status_code=status.HTTP_204_NO_CONTENT)
+def admin_delete_global_provider_credential(
+    provider_id: str,
+    credential_id: str,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    provider = db.get(AIProvider, provider_id)
+    if provider is None or not provider.is_global_admin_managed or provider.user_id != admin.user_id:
+        raise NotFoundError("Global AI provider not found.")
+    credential = (
+        db.query(ApiCredential)
+        .filter(
+            ApiCredential.id == credential_id,
+            ApiCredential.provider_id == provider.id,
+            ApiCredential.user_id == admin.user_id,
+        )
+        .first()
+    )
+    if credential is None:
+        raise NotFoundError("Global provider API key not found.")
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="ADMIN_GLOBAL_PROVIDER_CREDENTIAL_DELETED",
+        target_type="api_credentials",
+        target_id=credential.id,
+        details={"provider_id": provider.id, "key_last4": credential.key_last4},
+        ip_address=request.client.host if request.client else None,
+    )
+    db.query(ApiKeyModelAccess).filter(
+        ApiKeyModelAccess.credential_id == credential.id
+    ).delete(synchronize_session=False)
+    db.delete(credential)
+    db.commit()
 
 
 @router.patch("/providers/{provider_id}")
