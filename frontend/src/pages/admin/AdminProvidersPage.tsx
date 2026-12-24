@@ -176,6 +176,29 @@ export function AdminProvidersPage() {
     }
   };
 
+  const handleTestModel = async (model: AdminModelRow) => {
+    if (!accessToken) return;
+    try {
+      const res = await apiClient.post<{ status: string; summary: string; latency_ms?: number }>(
+        `/admin/models/${model.id}/test`,
+        {},
+        accessToken,
+      );
+      addToast({
+        title: `Model test: ${res.status}`,
+        description: res.latency_ms ? `${res.summary} (${res.latency_ms} ms)` : res.summary,
+        type: res.status === 'success' ? 'success' : 'error',
+      });
+      await loadProviders();
+    } catch (err) {
+      addToast({
+        title: 'Model test failed',
+        description: err instanceof ApiClientError ? err.message : 'Could not test this model.',
+        type: 'error',
+      });
+    }
+  };
+
   const updateModelAccess = async (model: AdminModelRow, patch: Partial<AdminModelRow>) => {
     if (!accessToken) return;
     try {
@@ -282,6 +305,15 @@ export function AdminProvidersPage() {
           checked={row.is_enabled}
           onChange={(checked) => void updateModelAccess(row, { is_enabled: checked })}
         />
+      ),
+    },
+    {
+      key: 'test',
+      header: 'Live Test',
+      render: (row) => (
+        <Button size="sm" variant="secondary" onClick={() => void handleTestModel(row)}>
+          Test Model
+        </Button>
       ),
     },
     {
