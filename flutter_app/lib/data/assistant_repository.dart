@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../core/network/api_client.dart';
 
 /// Typed entry point for the backend features already exposed by FastAPI.
@@ -56,6 +58,31 @@ class AssistantRepository {
 
   Future<Map<String, dynamic>> subscription() async =>
       _asMap(await _api.get('me/subscription'));
+
+  Future<List<dynamic>> files() async =>
+      _asList(await _api.get('files'));
+
+  Future<Map<String, dynamic>> uploadFile({
+    required String filename,
+    required Uint8List bytes,
+    required String mimeType,
+  }) async =>
+      _asMap(await _api.uploadFile(
+        path: 'files/upload',
+        filename: filename,
+        bytes: bytes,
+        mimeType: mimeType,
+      ));
+
+  Future<Map<String, dynamic>> analyzeFile({
+    required String fileId,
+    required String prompt,
+  }) async =>
+      _asMap(await _api.post('files/$fileId/analyze', body: {'prompt': prompt}));
+
+  Future<void> deleteFile(String fileId) async {
+    await _api.delete('files/$fileId');
+  }
 
   Future<List<dynamic>> memories() async =>
       _asList(await _api.get('memory'));
