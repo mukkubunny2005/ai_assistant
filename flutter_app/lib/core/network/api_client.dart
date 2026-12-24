@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import '../auth/auth_session.dart';
 import '../config/app_config.dart';
@@ -84,6 +85,58 @@ class ApiClient {
       throw const ApiException('The server returned an invalid response.');
     } catch (error) {
       throw ApiException('Network request failed: $error');
+    }
+  }
+
+
+  Future<dynamic> uploadFile({
+    required String path,
+    required String filename,
+    required Uint8List bytes,
+    required String mimeType,
+  }) async {
+    final token = AuthSession.instance.accessToken;
+    if (token == null || token.isEmpty) {
+      throw const ApiException('Please sign in to continue.', code: 'NO_SESSION');
+    }
+    final boundary = 'AiAssistant${DateTime.now().microsecondsSinceEpoch}';
+    final uri = Uri.parse('${AppConfig.apiV1}/${path.replaceFirst(RegExp(r'^/+'), '')}');
+    try {
+      final request = await _client.postUrl(uri).timeout(AppConfig.requestTimeout);
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      request.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'multipart/form-data; boundary=$boundary',
+      );
+      final safeName = filename.replaceAll('"', '_').replaceAll('\\r', '').replaceAll('\\n', '');
+      request.add(utf8.encode('--$boundary\\r\\n'));
+      request.add(utf8.encode('Content-Disposition: form-data; name="file"; filename="$safeName"\\r\\n'));
+      request.add(utf8.encode('Content-Type: $mimeType\\r\\n\\r\\n'));
+      request.add(bytes);
+      request.add(utf8.encode('\\r\\n--$boundary--\\r\\n'));
+
+      final response = await request.close().timeout(AppConfig.requestTimeout);
+      final responseText = await response.transform(utf8.decoder).join();
+      dynamic decoded;
+      if (responseText.isNotEmpty) {
+        try { decoded = jsonDecode(responseText); } catch (_) { decoded = responseText; }
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final map = decoded is Map ? decoded : const {};
+        final detail = map['detail'];
+        final message = detail is String ? detail : 'File upload failed (${response.statusCode}).';
+        throw ApiException(message, statusCode: response.statusCode, code: map['code']?.toString());
+      }
+      return decoded;
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException('File upload timed out. Please try again.');
+    } on SocketException {
+      throw const ApiException('Cannot reach the server while uploading this file.');
+    } catch (error) {
+      throw ApiException('File upload failed: $error');
     }
   }
 
