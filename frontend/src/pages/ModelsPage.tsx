@@ -56,8 +56,9 @@ export function ModelsPage() {
     return <LoadingState label="Loading AI models..." />;
   }
 
+  const userProviders = providers.filter((provider) => !provider.isGlobalAdminManaged);
   const effectiveDiscoverProvId =
-    discoverProviderId || (providerFilter !== 'all' ? providerFilter : providers[0]?.id ?? '');
+    discoverProviderId || (providerFilter !== 'all' ? providerFilter : userProviders[0]?.id ?? '');
   const discoverKeys = credentials.filter(
     (c) => c.providerId === effectiveDiscoverProvId && c.isEnabled,
   );
@@ -138,7 +139,7 @@ export function ModelsPage() {
   const handleAddManualModel = async (e: FormEvent) => {
     e.preventDefault();
     if (!accessToken) return;
-    const resolvedProviderId = newProviderId || providers[0]?.id;
+    const resolvedProviderId = newProviderId || userProviders[0]?.id;
     if (!resolvedProviderId || !newIdentifier.trim() || !newDisplayName.trim()) {
       addToast({ title: 'Provider, model identifier, and display name are required', type: 'error' });
       return;
@@ -217,7 +218,7 @@ export function ModelsPage() {
   };
 
   const manualProviderCreds = credentials.filter(
-    (c) => c.providerId === (newProviderId || providers[0]?.id) && c.isEnabled,
+    (c) => c.providerId === (newProviderId || userProviders[0]?.id) && c.isEnabled,
   );
 
   return (
@@ -242,7 +243,7 @@ export function ModelsPage() {
               {providers.length === 0 ? (
                 <option value="">No providers added</option>
               ) : (
-                providers.map((p) => (
+                userProviders.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.displayName}
                   </option>
@@ -469,13 +470,13 @@ export function ModelsPage() {
         <form onSubmit={handleAddManualModel} className="space-y-4">
           <Select
             label="Provider"
-            value={newProviderId || providers[0]?.id || ''}
+            value={newProviderId || userProviders[0]?.id || ''}
             onChange={(e) => {
               setNewProviderId(e.target.value);
               setNewCredId('');
             }}
           >
-            {providers.map((p) => (
+            {userProviders.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.displayName}
               </option>
