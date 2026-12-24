@@ -271,7 +271,10 @@ export function AdminSubscriptionsPage() {
             setEditMonthlyLimit(String(row.monthly_ai_requests_limit));
             setEditMaxMemories(String(row.max_memories));
             setEditActive(row.is_active);
-            setEditFeaturePermissions(row.feature_permissions ?? {});
+            setEditFeaturePermissions({
+              ...(row.feature_permissions ?? {}),
+              ...(row.slug === 'free' ? { ai_chat: true, phone_control: false } : {}),
+            });
           }}
         >
           Configure
