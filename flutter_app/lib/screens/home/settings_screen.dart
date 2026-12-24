@@ -31,8 +31,9 @@ class SettingsScreen extends StatelessWidget {
         subtitle: 'Memory data is isolated to your account.'),
       const SizedBox(height: 18),
       OutlinedButton.icon(
-        onPressed: () {
-          AuthSession.instance.clear();
+        onPressed: () async {
+          await AuthSession.instance.clear();
+          if (!context.mounted) return;
           Navigator.of(context).pushAndRemoveUntil(
             MaterialPageRoute(builder: (_) => const LoginScreen()),
             (route) => false,
