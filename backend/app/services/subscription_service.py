@@ -206,7 +206,18 @@ def resolve_effective_entitlements(
     plan_flags = plan.feature_permissions or {}
     effective_features = {
         key: bool(global_flags.get(key, True)) and bool(plan_flags.get(key, False))
-        for key in {"ai_chat", "tasks", "personal_memory", "streaming", "automations", "excel_export", "priority_models"}
+        for key in {
+            "ai_chat",
+            "tasks",
+            "personal_memory",
+            "streaming",
+            "automations",
+            "excel_export",
+            "priority_models",
+            "file_analysis",
+            "voice_assistant",
+            "phone_control",
+        }
     }
 
     return EffectiveEntitlements(
