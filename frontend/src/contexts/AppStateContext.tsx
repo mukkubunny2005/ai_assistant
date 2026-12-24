@@ -135,6 +135,7 @@ export function AppStateProvider({ children, initialSession }: AppStateProviderP
         models?: Array<{
           id: string;
           provider_id: string;
+          is_global_admin_managed: boolean;
           model_identifier: string;
           display_name: string;
           source: 'discovered' | 'manual';
@@ -373,6 +374,7 @@ export function AppStateProvider({ children, initialSession }: AppStateProviderP
         modelRows.map((m) => ({
           id: m.id,
           providerId: m.provider_id,
+          isGlobalAdminManaged: m.is_global_admin_managed,
           modelIdentifier: m.model_identifier,
           displayName: m.display_name,
           source: m.source,
