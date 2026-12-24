@@ -339,7 +339,6 @@ async def analyze_uploaded_file(
         db,
         user_id,
         provider,
-        credential_id=settings_row.default_credential_id if settings_row else None,
         model_id=model.id,
     )
     adapter = get_provider_adapter(provider.provider_type, provider.base_url)
@@ -353,7 +352,7 @@ async def analyze_uploaded_file(
                 "This image is larger than the supported 2 MB vision-analysis limit. Upload a smaller image.",
                 status_code=422,
             )
-        if "vision" not in (model.capabilities or []):
+        if not getattr(adapter, "supports_vision", False) or "vision" not in (model.capabilities or []):
             raise AppError(
                 "MODEL_DOES_NOT_SUPPORT_VISION",
                 "The selected AI model does not advertise image-understanding capability. Select a vision-capable model.",
