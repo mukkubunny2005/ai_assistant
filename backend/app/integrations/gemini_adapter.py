@@ -23,6 +23,7 @@ class GeminiAdapter(BaseAIProviderAdapter):
 
     provider_type = "gemini"
     supports_discovery = True
+    supports_vision = True
 
     def _headers(self, api_key: str) -> dict[str, str]:
         return {
