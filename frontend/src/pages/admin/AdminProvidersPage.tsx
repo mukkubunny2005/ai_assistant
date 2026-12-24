@@ -142,7 +142,7 @@ export function AdminProvidersPage() {
     if (!accessToken) return;
     try {
       const res = await apiClient.post<{ status: string; summary: string }>(
-        `/providers/${providerId}/test`,
+        `/admin/providers/${providerId}/test`,
         {},
         accessToken,
       );
@@ -164,7 +164,7 @@ export function AdminProvidersPage() {
   const handleDiscoverModels = async (providerId: string) => {
     if (!accessToken) return;
     try {
-      const res = await apiClient.post<{ discovered: number }>(`/providers/${providerId}/models/discover`, {}, accessToken);
+      const res = await apiClient.post<{ discovered: number }>(`/admin/providers/${providerId}/models/discover`, {}, accessToken);
       addToast({ title: `Synced ${res.discovered} model(s)`, type: 'success' });
       await loadProviders();
     } catch (err) {
