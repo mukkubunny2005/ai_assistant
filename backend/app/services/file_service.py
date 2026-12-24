@@ -344,6 +344,25 @@ async def analyze_uploaded_file(
     )
     adapter = get_provider_adapter(provider.provider_type, provider.base_url)
 
+    is_image = file_row.file_ext in {".png", ".jpg", ".jpeg", ".webp"}
+    image_inputs: list[dict[str, str]] = []
+    if is_image:
+        if not file_row.image_b64:
+            raise AppError(
+                "IMAGE_TOO_LARGE_FOR_ANALYSIS",
+                "This image is larger than the supported 2 MB vision-analysis limit. Upload a smaller image.",
+                status_code=422,
+            )
+        if "vision" not in (model.capabilities or []):
+            raise AppError(
+                "MODEL_DOES_NOT_SUPPORT_VISION",
+                "The selected AI model does not advertise image-understanding capability. Select a vision-capable model.",
+                status_code=422,
+            )
+        image_inputs.append(
+            {"mime_type": file_row.mime_type, "data_b64": file_row.image_b64}
+        )
+
     context_excerpt = (file_row.extracted_text or "")[:24_000]
     combined_prompt = (
         f"Analyze the following user-uploaded file strictly based on its extracted content.\n"
@@ -358,6 +377,7 @@ async def analyze_uploaded_file(
         system_instructions=settings_row.system_instructions if settings_row else None,
         temperature=settings_row.temperature if settings_row else 0.3,
         max_output_tokens=min(settings_row.max_output_tokens if settings_row else 2048, model.max_output_limit),
+        images=image_inputs,
     )
     result = await call_with_transient_retry(lambda: adapter.generate_chat(api_key, payload))
 
