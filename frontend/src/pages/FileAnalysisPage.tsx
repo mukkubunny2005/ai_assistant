@@ -60,7 +60,7 @@ interface UploadedFileDetail extends UploadedFileSummary {
 }
 
 export function FileAnalysisPage() {
-  const { providers, models, aiConfig, accessToken, isLoadingData } = useAppState();
+  const { providers, models, aiConfig, entitlements, accessToken, isLoadingData } = useAppState();
   const { addToast } = useToast();
 
   const [files, setFiles] = useState<UploadedFileSummary[]>([]);
@@ -75,9 +75,15 @@ export function FileAnalysisPage() {
 
   const detail = selectedFileId && fetchedDetail?.id === selectedFileId ? fetchedDetail : null;
 
+  const canAnalyzeFiles = entitlements?.effective_features.file_analysis !== false;
+  const planSlug = entitlements?.plan.slug;
   const enabledModels = models.filter((m) => {
     const prov = providers.find((p) => p.id === m.providerId);
-    return m.isEnabled && prov?.isEnabled;
+    return (
+      m.isEnabled &&
+      prov?.isEnabled &&
+      (!planSlug || m.allowedPlanSlugs.includes(planSlug))
+    );
   });
 
   const loadFiles = useCallback(async () => {
@@ -167,6 +173,14 @@ export function FileAnalysisPage() {
   const runAnalysis = async (customPrompt?: string) => {
     const q = (customPrompt ?? prompt).trim();
     if (!q || !selectedFileId || !accessToken) return;
+    if (!canAnalyzeFiles) {
+      addToast({
+        title: 'File Analysis is not included in your plan',
+        description: 'Normal AI chat remains available. Upgrade your plan to analyze uploaded files.',
+        type: 'warning',
+      });
+      return;
+    }
 
     const chosenModel =
       enabledModels.find((m) => m.id === (modelOverrideId || aiConfig.defaultModelId)) ??
@@ -382,7 +396,7 @@ export function FileAnalysisPage() {
                       <Button
                         type="submit"
                         loading={analyzing}
-                        disabled={!prompt.trim()}
+                        disabled={!canAnalyzeFiles || !prompt.trim()}
                         icon={<Send className="h-4 w-4" />}
                       >
                         Analyze File
@@ -391,7 +405,7 @@ export function FileAnalysisPage() {
                         type="button"
                         size="sm"
                         variant="secondary"
-                        disabled={analyzing}
+                        disabled={analyzing || !canAnalyzeFiles}
                         icon={<Sparkles className="h-3.5 w-3.5" />}
                         onClick={() => void runAnalysis('Provide a clear structured summary and key takeaways of this document.')}
                       >
