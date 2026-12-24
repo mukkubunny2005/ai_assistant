@@ -24,7 +24,13 @@ from app.models.entities import (
     UserSubscription,
 )
 from app.services.admin_command_service import build_command_center_telemetry
-from app.services.provider_service import create_provider, upsert_credential
+from app.services.provider_service import (
+    create_provider,
+    discover_provider_models,
+    run_provider_connection_test,
+    serialize_models_with_access,
+    upsert_credential,
+)
 from app.services.subscription_service import (
     activate_paid_subscription,
     get_plan_by_slug,
@@ -801,6 +807,61 @@ def admin_update_model_access(
         ip_address=request.client.host if request.client else None,
     )
     return {"id": model.id, "is_enabled": model.is_enabled, "allowed_plan_slugs": model.allowed_plan_slugs}
+
+
+@router.post("/providers/{provider_id}/test")
+async def admin_test_global_provider(
+    provider_id: str,
+    credential_id: str | None = Query(default=None),
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Test an admin-managed provider using only credentials owned by this administrator."""
+    provider = db.get(AIProvider, provider_id)
+    if provider is None or not provider.is_global_admin_managed or provider.user_id != admin.user_id:
+        raise NotFoundError("Global AI provider not found.")
+    log = await run_provider_connection_test(
+        db,
+        user_id=admin.user_id,
+        provider_id=provider.id,
+        credential_id=credential_id,
+    )
+    return {
+        "id": log.id,
+        "provider_id": log.provider_id,
+        "credential_id": log.credential_id,
+        "status": log.status,
+        "summary": log.error_summary or log.response_preview or "Provider test completed.",
+        "error_category": log.error_category,
+        "latency_ms": log.latency_ms,
+        "created_at": log.created_at,
+    }
+
+
+@router.post("/providers/{provider_id}/models/discover")
+async def admin_discover_global_provider_models(
+    provider_id: str,
+    credential_id: str | None = Query(default=None),
+    enable_discovered: bool = False,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Discover models using an administrator-owned key for an admin-managed provider."""
+    provider = db.get(AIProvider, provider_id)
+    if provider is None or not provider.is_global_admin_managed or provider.user_id != admin.user_id:
+        raise NotFoundError("Global AI provider not found.")
+    log, models = await discover_provider_models(
+        db,
+        user_id=admin.user_id,
+        provider_id=provider.id,
+        credential_id=credential_id,
+        enable_discovered=enable_discovered,
+    )
+    return {
+        "discovered": len(models),
+        "status": log.status,
+        "models": serialize_models_with_access(db, models),
+    }
 
 
 @router.get("/analytics")
