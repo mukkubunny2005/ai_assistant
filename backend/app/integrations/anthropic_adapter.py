@@ -23,6 +23,7 @@ class AnthropicAdapter(BaseAIProviderAdapter):
 
     provider_type = "anthropic"
     supports_discovery = True
+    supports_vision = True
 
     def _headers(self, api_key: str) -> dict[str, str]:
         return {
