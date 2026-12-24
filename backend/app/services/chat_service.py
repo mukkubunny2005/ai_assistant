@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 import json
 from sqlalchemy.orm import Session
-from app.core.errors import AppError, ConflictError, NotFoundError
+from app.core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
 from app.integrations.base import ChatRequestPayload, call_with_transient_retry
 from app.integrations.registry import get_provider_adapter
 from app.models.entities import (
@@ -25,6 +25,7 @@ from app.services.subscription_service import (
     enforce_ai_request_allowed,
     extract_token_metrics,
     record_usage_log,
+    resolve_effective_entitlements,
 )
 
 
@@ -217,6 +218,9 @@ async def execute_chat_completion(
     clean_attachment_ids = [aid for aid in (attachment_ids or []) if aid]
     attachment_blocks: list[str] = []
     if clean_attachment_ids:
+        entitlements = resolve_effective_entitlements(db, user_id=user_id, email=email)
+        if not entitlements.effective_features.get("file_analysis", False):
+            raise ForbiddenError("File attachments and analysis are not enabled on your current subscription plan.")
         attached_files = (
             db.query(UploadedFile)
             .filter(UploadedFile.user_id == user_id, UploadedFile.id.in_(clean_attachment_ids))
