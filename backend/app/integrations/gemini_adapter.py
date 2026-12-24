@@ -31,14 +31,27 @@ class GeminiAdapter(BaseAIProviderAdapter):
         }
 
     def _build_body(self, payload: ChatRequestPayload) -> dict:
-        contents = [
-            {
-                "role": "model" if msg["role"] == "assistant" else "user",
-                "parts": [{"text": msg["content"]}],
-            }
-            for msg in payload.messages
-            if msg["role"] != "system"
-        ]
+        contents = []
+        for index, msg in enumerate(payload.messages):
+            if msg["role"] == "system":
+                continue
+            parts: list[dict] = [{"text": msg["content"]}]
+            if msg["role"] == "user" and index == len(payload.messages) - 1:
+                parts.extend(
+                    {
+                        "inlineData": {
+                            "mimeType": image["mime_type"],
+                            "data": image["data_b64"],
+                        }
+                    }
+                    for image in payload.images
+                )
+            contents.append(
+                {
+                    "role": "model" if msg["role"] == "assistant" else "user",
+                    "parts": parts,
+                }
+            )
         body: dict = {
             "contents": contents,
             "generationConfig": {
