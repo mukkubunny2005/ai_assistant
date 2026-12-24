@@ -19,7 +19,7 @@ class _AdminProviderAdapter:
         )
 
     async def list_models(self, api_key: str) -> ModelDiscoveryResult:
-        assert api_key == "AIza-admin-global-key-1234"
+        assert api_key in {"AIza-admin-global-key-1234", "AIza-admin-global-key-5678"}
         return ModelDiscoveryResult(
             success=True,
             supports_discovery=True,
