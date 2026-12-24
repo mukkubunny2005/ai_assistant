@@ -207,6 +207,8 @@ def create_checkout_intent(
         .first()
     )
     if existing is not None:
+        if existing.user_id != user.user_id:
+            raise ConflictError("This external payment reference is already in use.")
         return {
             "payment_id": existing.id,
             "external_payment_id": existing.external_payment_id,
