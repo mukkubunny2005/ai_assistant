@@ -80,8 +80,14 @@ export function ChatPage() {
 
   const enabledModels = useMemo(() => {
     const enabledProviderIds = new Set(enabledProviders.map((p) => p.id));
-    return models.filter((m) => m.isEnabled && enabledProviderIds.has(m.providerId));
-  }, [enabledProviders, models]);
+    const planSlug = entitlements?.plan.slug;
+    return models.filter(
+      (model) =>
+        model.isEnabled &&
+        enabledProviderIds.has(model.providerId) &&
+        (!planSlug || model.allowedPlanSlugs.includes(planSlug)),
+    );
+  }, [enabledProviders, entitlements?.plan.slug, models]);
 
   const groupedEnabledModels = useMemo(
     () =>
