@@ -27,6 +27,7 @@ export interface AIProvider {
   isEnabled: boolean;
   isDefault: boolean;
   isFallback: boolean;
+  isGlobalAdminManaged: boolean;
   connectionStatus: ConnectionStatus;
   lastTestedAt: string | null;
   lastErrorSummary: string | null;
