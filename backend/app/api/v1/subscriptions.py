@@ -3,7 +3,7 @@
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, Header, Request, status
 from sqlalchemy.orm import Session
-from app.core.errors import AppError, ForbiddenError, NotFoundError
+from app.core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
 from app.core.rate_limit import enforce_rate_limit
 from app.core.security import AuthenticatedUser, get_current_user
 from app.db.session import get_db, seed_platform_defaults
