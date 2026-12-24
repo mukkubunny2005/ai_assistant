@@ -61,6 +61,7 @@ export interface AIModel {
   isGlobalAdminManaged: boolean;
   modelIdentifier: string;
   displayName: string;
+  allowedPlanSlugs: string[];
   source: 'discovered' | 'manual';
   capabilities: ModelCapability[];
   contextWindow: number;
