@@ -423,10 +423,11 @@ async def run_provider_connection_test(
     provider_id: str,
     credential_id: str | None = None,
     model_identifier: str | None = None,
+    model_id: str | None = None,
 ) -> ProviderTestLog:
     provider = get_owned_provider(db, user_id, provider_id)
     cred, api_key = get_decrypted_key_for_provider(
-        db, user_id, provider, credential_id=credential_id
+        db, user_id, provider, credential_id=credential_id, model_id=model_id
     )
     adapter = get_provider_adapter(provider.provider_type, provider.base_url)
 
