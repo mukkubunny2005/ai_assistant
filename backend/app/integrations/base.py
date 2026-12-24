@@ -135,6 +135,7 @@ class BaseAIProviderAdapter(ABC):
 
     provider_type: str
     supports_discovery: bool = True
+    supports_vision: bool = False
 
     @abstractmethod
     async def test_connection(self, api_key: str, model_identifier: str | None = None) -> ProviderTestResult:
