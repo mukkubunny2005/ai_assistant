@@ -517,6 +517,15 @@ export function ChatPage() {
   };
 
   const handleAttachFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    if (entitlements?.effective_features.file_analysis === false) {
+      addToast({
+        title: 'File attachments are not included in your plan',
+        description: 'Normal AI chat remains available without attachments.',
+        type: 'warning',
+      });
+      e.target.value = '';
+      return;
+    }
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !accessToken) return;
@@ -1016,8 +1025,12 @@ export function ChatPage() {
                 )}
                 <div className="flex items-end gap-2">
                   <label
-                    title="Attach file (PDF, DOCX, PPTX, XLSX, CSV, TXT, PNG/JPG)"
-                    className="flex h-[54px] shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3 text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--accent-neon)]"
+                    title={
+                      entitlements?.effective_features.file_analysis === false
+                        ? 'File attachments are not included in your current plan'
+                        : 'Attach file (PDF, DOCX, PPTX, XLSX, CSV, TXT, PNG/JPG)'
+                    }
+                    className={`flex h-[54px] shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3 text-[var(--text-secondary)] transition ${entitlements?.effective_features.file_analysis === false ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:border-[var(--border-strong)] hover:text-[var(--accent-neon)]'}`}
                   >
                     <Paperclip className={`h-4 w-4 ${uploadingAttachment ? 'animate-pulse' : ''}`} />
                     <input
@@ -1026,7 +1039,7 @@ export function ChatPage() {
                       aria-label="Attach file"
                       accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.json,.png,.jpg,.jpeg,.webp"
                       onChange={handleAttachFile}
-                      disabled={uploadingAttachment || isProcessing}
+                      disabled={uploadingAttachment || isProcessing || entitlements?.effective_features.file_analysis === false}
                     />
                   </label>
                   <div className="flex-1">
