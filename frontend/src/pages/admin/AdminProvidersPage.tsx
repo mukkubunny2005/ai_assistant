@@ -10,6 +10,7 @@ import {
   ErrorBanner,
   Input,
   LoadingState,
+  Modal,
   Select,
   Switch,
   type TableColumn,
@@ -17,6 +18,15 @@ import {
 import { useAppState } from '../../contexts/appStateStore';
 import { useToast } from '../../contexts/toastStore';
 import { apiClient, ApiClientError } from '../../services/apiClient';
+
+interface AdminCredentialRow {
+  id: string;
+  label: string;
+  key_prefix: string;
+  key_last4: string;
+  is_enabled: boolean;
+  validation_status: string;
+}
 
 interface AdminProviderRow {
   id: string;
@@ -28,6 +38,7 @@ interface AdminProviderRow {
   allowed_plan_slugs: string[];
   connection_status: string;
   last_error_summary: string | null;
+  credentials: AdminCredentialRow[];
 }
 
 interface AdminModelRow {
@@ -38,6 +49,7 @@ interface AdminModelRow {
   is_enabled: boolean;
   is_default: boolean;
   allowed_plan_slugs: string[];
+  api_keys: Array<{ id: string; label: string; key_last4: string; validation_status: string }>;
 }
 
 interface AdminProvidersResponse {
@@ -60,6 +72,10 @@ export function AdminProvidersPage() {
   const [apiKey, setApiKey] = useState('');
   const [planAccessPreset, setPlanAccessPreset] = useState('all');
   const [creating, setCreating] = useState(false);
+  const [credentialProvider, setCredentialProvider] = useState<AdminProviderRow | null>(null);
+  const [credentialLabel, setCredentialLabel] = useState('Platform API Key');
+  const [credentialValue, setCredentialValue] = useState('');
+  const [savingCredential, setSavingCredential] = useState(false);
 
   const loadProviders = useCallback(async () => {
     if (!accessToken) return;
@@ -135,6 +151,31 @@ export function AdminProvidersPage() {
       });
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleAddCredential = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!accessToken || !credentialProvider || !credentialValue.trim()) return;
+    setSavingCredential(true);
+    try {
+      await apiClient.post(
+        `/admin/providers/${credentialProvider.id}/credentials`,
+        { label: credentialLabel.trim() || 'Platform API Key', api_key: credentialValue.trim() },
+        accessToken,
+      );
+      addToast({ title: 'API key added securely', description: 'The secret is encrypted and will not be shown again.', type: 'success' });
+      setCredentialProvider(null);
+      setCredentialValue('');
+      await loadProviders();
+    } catch (err) {
+      addToast({
+        title: 'Could not add API key',
+        description: err instanceof ApiClientError ? err.message : 'Request failed.',
+        type: 'error',
+      });
+    } finally {
+      setSavingCredential(false);
     }
   };
 
@@ -252,6 +293,27 @@ export function AdminProvidersPage() {
       ),
     },
     {
+      key: 'credentials',
+      header: 'API Keys',
+      render: (row) => (
+        <div className="space-y-1">
+          {(row.credentials ?? []).length === 0 ? (
+            <span className="text-xs text-[var(--text-muted)]">No key configured</span>
+          ) : (
+            row.credentials.map((credential) => (
+              <div key={credential.id} className="flex items-center gap-1.5 text-xs">
+                <span>{credential.label}</span>
+                <span className="font-mono text-[var(--text-muted)]">••{credential.key_last4}</span>
+                <Badge variant={credential.is_enabled && credential.validation_status === 'valid' ? 'success' : 'warning'}>
+                  {credential.is_enabled ? credential.validation_status : 'disabled'}
+                </Badge>
+              </div>
+            ))
+          )}
+        </div>
+      ),
+    },
+    {
       key: 'scope',
       header: 'Scope',
       render: (row) => (
@@ -265,6 +327,18 @@ export function AdminProvidersPage() {
       header: 'Actions',
       render: (row) => (
         <div className="flex flex-wrap gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<Plus className="h-3.5 w-3.5" />}
+            onClick={() => {
+              setCredentialProvider(row);
+              setCredentialLabel('Platform API Key');
+              setCredentialValue('');
+            }}
+          >
+            Add Key
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -294,6 +368,23 @@ export function AdminProvidersPage() {
         <div>
           <p className="font-medium text-[var(--text-primary)]">{row.display_name}</p>
           <p className="font-mono text-xs text-[var(--text-muted)]">{row.model_identifier}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'api_keys',
+      header: 'Mapped API Key(s)',
+      render: (row) => (
+        <div className="space-y-1">
+          {(row.api_keys ?? []).length === 0 ? (
+            <span className="text-xs text-[var(--text-muted)]">No mapped key</span>
+          ) : (
+            row.api_keys.map((key) => (
+              <div key={key.id} className="text-xs">
+                {key.label} <span className="font-mono text-[var(--text-muted)]">••{key.key_last4}</span>
+              </div>
+            ))
+          )}
         </div>
       ),
     },
@@ -455,6 +546,37 @@ export function AdminProvidersPage() {
           />
         </CardBody>
       </Card>
+      <Modal
+        open={Boolean(credentialProvider)}
+        onClose={() => setCredentialProvider(null)}
+        title={credentialProvider ? `Add API Key · ${credentialProvider.display_name}` : 'Add API Key'}
+        subtitle="The key is encrypted on the backend. Its plaintext is never returned."
+      >
+        <form onSubmit={(e) => void handleAddCredential(e)} className="space-y-3">
+          <Input
+            label="Key Label"
+            value={credentialLabel}
+            onChange={(e) => setCredentialLabel(e.target.value)}
+            required
+          />
+          <Input
+            label="API Key"
+            type="password"
+            value={credentialValue}
+            onChange={(e) => setCredentialValue(e.target.value)}
+            placeholder="Paste provider API key"
+            required
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" type="button" onClick={() => setCredentialProvider(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={savingCredential}>
+              Save Encrypted Key
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
