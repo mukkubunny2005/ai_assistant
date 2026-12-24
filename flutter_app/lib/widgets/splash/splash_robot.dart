@@ -1,4 +1,4 @@
-﻿import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 class SplashRobot extends StatelessWidget {
   final Animation<double> floating;
@@ -12,17 +12,21 @@ class SplashRobot extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: floating,
-      builder: (context, child) {
-        return Transform.translate(
-          offset: Offset(0, floating.value),
-          child: child,
-        );
-      },
+      builder: (context, child) => Transform.translate(
+        offset: Offset(0, floating.value),
+        child: child,
+      ),
       child: Image.asset(
-        'assets/images/robot.png',
-        width: 190,
-        height: 230,
+        'assets/images/ai_assistant_hero.webp',
+        width: 250,
+        height: 250,
         fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) => Image.asset(
+          'assets/images/robot.png',
+          width: 190,
+          height: 230,
+          fit: BoxFit.contain,
+        ),
       ),
     );
   }
