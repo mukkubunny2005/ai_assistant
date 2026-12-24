@@ -13,7 +13,7 @@ import zipfile
 from openpyxl import load_workbook
 from pypdf import PdfReader
 from sqlalchemy.orm import Session
-from app.core.errors import AppError, ConflictError, NotFoundError
+from app.core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
 from app.integrations.base import ChatRequestPayload, call_with_transient_retry
 from app.integrations.registry import get_provider_adapter
 from app.models.entities import (
@@ -335,8 +335,6 @@ async def analyze_uploaded_file(
         streaming=False,
     )
     if not entitlements.effective_features.get("file_analysis", False):
-        from app.core.errors import ForbiddenError
-
         raise ForbiddenError("File analysis is not enabled on your current subscription plan.")
 
     cred, api_key = get_decrypted_key_for_provider(
