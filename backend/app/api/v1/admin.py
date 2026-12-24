@@ -614,6 +614,20 @@ def admin_update_plan(
     for field, value in body.model_dump(exclude_unset=True).items():
         if plan.slug == "free" and field == "is_active" and value is False:
             raise AppError("FREE_PLAN_REQUIRED", "Free Plan must remain available.", status_code=422)
+        if plan.slug == "free" and field == "feature_permissions":
+            merged_permissions = {**(plan.feature_permissions or {}), **(value or {})}
+            if merged_permissions.get("ai_chat") is False:
+                raise AppError(
+                    "FREE_CHAT_REQUIRED",
+                    "The Free Plan must keep normal AI chat enabled so users can continue chatting after expiry.",
+                    status_code=422,
+                )
+            if merged_permissions.get("phone_control") is True:
+                raise AppError(
+                    "FREE_PHONE_CONTROL_DISABLED",
+                    "Phone-control actions cannot be enabled on the Free Plan.",
+                    status_code=422,
+                )
         setattr(plan, field, value)
     db.commit()
     db.refresh(plan)
