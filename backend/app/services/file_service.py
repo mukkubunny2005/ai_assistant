@@ -325,7 +325,7 @@ async def analyze_uploaded_file(
     if not model.is_enabled:
         raise ConflictError("Selected AI model is disabled.")
 
-    enforce_ai_request_allowed(
+    entitlements = enforce_ai_request_allowed(
         db,
         user_id=user_id,
         email=email,
@@ -334,6 +334,10 @@ async def analyze_uploaded_file(
         model_allowed_plans=model.allowed_plan_slugs,
         streaming=False,
     )
+    if not entitlements.effective_features.get("file_analysis", False):
+        from app.core.errors import ForbiddenError
+
+        raise ForbiddenError("File analysis is not enabled on your current subscription plan.")
 
     cred, api_key = get_decrypted_key_for_provider(
         db,
