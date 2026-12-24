@@ -677,7 +677,10 @@ def admin_refund_payment(
 
 # --- Admin Global AI Providers & Plan-Based Models ---
 @router.get("/providers")
-def admin_list_providers(db: Session = Depends(get_db)):
+def admin_list_providers(
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     providers = (
         db.query(AIProvider)
         .filter(AIProvider.is_global_admin_managed.is_(True))
