@@ -16,6 +16,7 @@ from app.models.entities import (
     AIProvider,
     ApiCredential,
     ApiKeyModelAccess,
+    AppSetting,
     ModelTestMessage,
     ModelTestSession,
     ProviderTestLog,
@@ -322,11 +323,44 @@ def add_manual_model(
     user: AuthenticatedUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    get_owned_provider(db, user.user_id, body.provider_id)
-    if body.credential_id:
-        cred = get_owned_credential(db, user.user_id, body.credential_id)
+    provider = get_owned_provider(db, user.user_id, body.provider_id)
+    selected_credential_id = body.credential_id
+    if selected_credential_id:
+        cred = get_owned_credential(db, user.user_id, selected_credential_id)
         if cred.provider_id != body.provider_id:
             raise ConflictError("Selected API key does not belong to the selected provider.")
+        if not cred.is_enabled:
+            raise ConflictError("Selected API key is disabled.")
+    else:
+        # Manual model creation must still bind the model to one concrete API key.
+        settings_row = db.query(AppSetting).filter(AppSetting.user_id == user.user_id).first()
+        preferred_id = settings_row.default_credential_id if settings_row else None
+        cred = None
+        if preferred_id:
+            cred = (
+                db.query(ApiCredential)
+                .filter(
+                    ApiCredential.id == preferred_id,
+                    ApiCredential.user_id == user.user_id,
+                    ApiCredential.provider_id == provider.id,
+                    ApiCredential.is_enabled.is_(True),
+                )
+                .first()
+            )
+        if cred is None:
+            cred = (
+                db.query(ApiCredential)
+                .filter(
+                    ApiCredential.user_id == user.user_id,
+                    ApiCredential.provider_id == provider.id,
+                    ApiCredential.is_enabled.is_(True),
+                )
+                .order_by(ApiCredential.created_at.desc())
+                .first()
+            )
+        if cred is None:
+            raise ConflictError("Add and enable an API key for this provider before adding a model.")
+        selected_credential_id = cred.id
 
     now = datetime.now(timezone.utc)
     model = AIModel(
@@ -339,19 +373,19 @@ def add_manual_model(
         context_window=body.context_window,
         max_output_limit=body.max_output_limit,
         is_enabled=body.is_enabled,
-        discovered_by_credential_id=body.credential_id,
+        discovered_by_credential_id=selected_credential_id,
         last_discovered_at=now,
         notes=body.notes,
     )
     db.add(model)
     db.flush()
 
-    if body.credential_id:
+    if selected_credential_id:
         db.add(
             ApiKeyModelAccess(
                 user_id=user.user_id,
                 provider_id=body.provider_id,
-                credential_id=body.credential_id,
+                credential_id=selected_credential_id,
                 model_id=model.id,
                 is_accessible=True,
                 last_discovered_at=now,
