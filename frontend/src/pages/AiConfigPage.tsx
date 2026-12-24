@@ -176,7 +176,10 @@ function AiConfigForm({
                   const provId = e.target.value;
                   const firstKey = credentials.find((c) => c.providerId === provId && c.isEnabled);
                   const firstModel = models.find(
-                    (m) => m.providerId === provId && modelMatchesKey(m, firstKey?.id ?? null),
+                    (m) =>
+                      m.providerId === provId &&
+                      modelMatchesKey(m, firstKey?.id ?? null) &&
+                      (!planSlug || m.allowedPlanSlugs.includes(planSlug)),
                   );
                   setDraft((prev) => ({
                     ...prev,
@@ -201,7 +204,10 @@ function AiConfigForm({
                 onChange={(e) => {
                   const credId = e.target.value || null;
                   const firstModel = models.find(
-                    (m) => m.providerId === draft.defaultProviderId && modelMatchesKey(m, credId),
+                    (m) =>
+                      m.providerId === draft.defaultProviderId &&
+                      modelMatchesKey(m, credId) &&
+                      (!planSlug || m.allowedPlanSlugs.includes(planSlug)),
                   );
                   setDraft((prev) => ({
                     ...prev,
@@ -260,7 +266,10 @@ function AiConfigForm({
                     : null;
                   const fbMod = provId
                     ? models.find(
-                        (m) => m.providerId === provId && modelMatchesKey(m, fbKey?.id ?? null),
+                        (m) =>
+                          m.providerId === provId &&
+                          modelMatchesKey(m, fbKey?.id ?? null) &&
+                          (!planSlug || m.allowedPlanSlugs.includes(planSlug)),
                       )
                     : null;
                   setDraft((prev) => ({
