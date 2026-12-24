@@ -976,8 +976,8 @@ async def admin_test_global_model(
     provider = db.get(AIProvider, model.provider_id)
     if provider is None or not provider.is_global_admin_managed or provider.user_id != admin.user_id:
         raise NotFoundError("Global AI model not found.")
-    if not model.is_enabled or not provider.is_enabled:
-        raise AppError("MODEL_DISABLED", "Enable the provider and model before testing.", status_code=409)
+    if not provider.is_enabled:
+        raise AppError("PROVIDER_DISABLED", "Enable the provider before testing its models.", status_code=409)
     log = await run_provider_connection_test(
         db,
         user_id=admin.user_id,
