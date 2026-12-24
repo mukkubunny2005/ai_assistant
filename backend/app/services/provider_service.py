@@ -257,6 +257,17 @@ def get_decrypted_key_for_provider(
 def serialize_models_with_access(db: Session, models: list[AIModel]) -> list[dict]:
     """Attach per-credential accessibility IDs from api_key_model_access without extra N+1 queries."""
     model_ids = [m.id for m in models]
+    provider_ids = {m.provider_id for m in models}
+    global_provider_map = {
+        provider_id: is_global
+        for provider_id, is_global in (
+            db.query(AIProvider.id, AIProvider.is_global_admin_managed)
+            .filter(AIProvider.id.in_(provider_ids))
+            .all()
+            if provider_ids
+            else []
+        )
+    }
     access_map: dict[str, list[str]] = {mid: [] for mid in model_ids}
     if model_ids:
         rows = (
@@ -272,13 +283,15 @@ def serialize_models_with_access(db: Session, models: list[AIModel]) -> list[dic
 
     result: list[dict] = []
     for m in models:
-        cred_ids = access_map.get(m.id, [])
-        if not cred_ids and m.discovered_by_credential_id:
+        is_global = bool(global_provider_map.get(m.provider_id, False))
+        cred_ids = [] if is_global else access_map.get(m.id, [])
+        if not is_global and not cred_ids and m.discovered_by_credential_id:
             cred_ids = [m.discovered_by_credential_id]
         result.append(
             {
                 "id": m.id,
                 "provider_id": m.provider_id,
+                "is_global_admin_managed": is_global,
                 "model_identifier": m.model_identifier,
                 "display_name": m.display_name,
                 "source": m.source,
@@ -289,7 +302,7 @@ def serialize_models_with_access(db: Session, models: list[AIModel]) -> list[dic
                 "is_enabled": m.is_enabled,
                 "is_default": m.is_default,
                 "is_fallback": m.is_fallback,
-                "discovered_by_credential_id": m.discovered_by_credential_id,
+                "discovered_by_credential_id": None if is_global else m.discovered_by_credential_id,
                 "last_discovered_at": m.last_discovered_at,
                 "last_tested_at": m.last_tested_at,
                 "last_error_summary": m.last_error_summary,
