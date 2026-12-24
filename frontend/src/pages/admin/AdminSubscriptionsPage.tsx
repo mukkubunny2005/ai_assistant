@@ -34,6 +34,16 @@ interface AdminPlanRow {
   is_active: boolean;
 }
 
+const PLAN_FEATURES = [
+  { key: 'ai_chat', label: 'AI Chat' },
+  { key: 'personal_memory', label: 'Personal Memory' },
+  { key: 'file_analysis', label: 'File Analysis' },
+  { key: 'voice_assistant', label: 'Voice Assistant' },
+  { key: 'phone_control', label: 'Phone Control' },
+  { key: 'automation', label: 'Automation' },
+  { key: 'excel_export', label: 'Excel Export' },
+] as const;
+
 interface AdminPaymentRow {
   id: string;
   user_id: string;
@@ -65,6 +75,16 @@ export function AdminSubscriptionsPage() {
   const [monthlyLimit, setMonthlyLimit] = useState('3000');
   const [maxMemories, setMaxMemories] = useState('200');
   const [creating, setCreating] = useState(false);
+  const [createFeaturePermissions, setCreateFeaturePermissions] = useState<Record<string, boolean>>({
+    ai_chat: true,
+    personal_memory: true,
+    file_analysis: false,
+    voice_assistant: false,
+    phone_control: false,
+    automation: false,
+    excel_export: true,
+  });
+  const [editFeaturePermissions, setEditFeaturePermissions] = useState<Record<string, boolean>>({});
 
   const [editingPlan, setEditingPlan] = useState<AdminPlanRow | null>(null);
   const [editPriceCents, setEditPriceCents] = useState('0');
@@ -132,11 +152,7 @@ export function AdminSubscriptionsPage() {
           daily_ai_requests_limit: Number(dailyLimit) || 50,
           monthly_ai_requests_limit: Number(monthlyLimit) || 1000,
           max_memories: Number(maxMemories) || 50,
-          feature_permissions: {
-            ai_chat: true,
-            personal_memory: true,
-            excel_export: true,
-          },
+          feature_permissions: createFeaturePermissions,
           is_active: true,
         },
         accessToken,
@@ -164,6 +180,7 @@ export function AdminSubscriptionsPage() {
         {
           price_cents: Number(editPriceCents) || 0,
           currency: editCurrency,
+          feature_permissions: editFeaturePermissions,
           daily_ai_requests_limit: Number(editDailyLimit) || 0,
           monthly_ai_requests_limit: Number(editMonthlyLimit) || 0,
           max_memories: Number(editMaxMemories) || 0,
@@ -254,6 +271,7 @@ export function AdminSubscriptionsPage() {
             setEditMonthlyLimit(String(row.monthly_ai_requests_limit));
             setEditMaxMemories(String(row.max_memories));
             setEditActive(row.is_active);
+            setEditFeaturePermissions(row.feature_permissions ?? {});
           }}
         >
           Configure
@@ -366,6 +384,17 @@ export function AdminSubscriptionsPage() {
                 <Input label="Monthly" type="number" value={monthlyLimit} onChange={(e) => setMonthlyLimit(e.target.value)} />
                 <Input label="Memories" type="number" value={maxMemories} onChange={(e) => setMaxMemories(e.target.value)} />
               </div>
+              <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] p-3">
+                <p className="text-xs font-semibold text-[var(--text-secondary)]">Feature Permissions</p>
+                {PLAN_FEATURES.map((feature) => (
+                  <Switch
+                    key={feature.key}
+                    checked={Boolean(createFeaturePermissions[feature.key])}
+                    onChange={(enabled) => setCreateFeaturePermissions((prev) => ({ ...prev, [feature.key]: enabled }))}
+                    label={feature.label}
+                  />
+                ))}
+              </div>
               <Button type="submit" className="w-full" loading={creating}>
                 Create Plan
               </Button>
@@ -442,6 +471,25 @@ export function AdminSubscriptionsPage() {
             value={editMaxMemories}
             onChange={(e) => setEditMaxMemories(e.target.value)}
           />
+          <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] p-3">
+            <p className="text-xs font-semibold text-[var(--text-secondary)]">Feature Permissions</p>
+            {PLAN_FEATURES.map((feature) => (
+              <Switch
+                key={feature.key}
+                checked={Boolean(editFeaturePermissions[feature.key])}
+                onChange={(enabled) => setEditFeaturePermissions((prev) => ({ ...prev, [feature.key]: enabled }))}
+                label={feature.label}
+                disabled={editingPlan?.slug === 'free' && (feature.key === 'ai_chat' || feature.key === 'phone_control')}
+                description={
+                  editingPlan?.slug === 'free' && feature.key === 'ai_chat'
+                    ? 'Required so expired subscriptions retain normal chat.'
+                    : editingPlan?.slug === 'free' && feature.key === 'phone_control'
+                      ? 'Always disabled on the Free Plan.'
+                      : undefined
+                }
+              />
+            ))}
+          </div>
           <Switch
             checked={editActive}
             onChange={setEditActive}
