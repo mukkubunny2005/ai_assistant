@@ -144,18 +144,29 @@ def get_decrypted_key_for_provider(
             )
         }
         if model.discovered_by_credential_id:
-            discovered = (
-                db.query(ApiCredential.id)
+            # Older model records may predate the access-mapping table. Only use
+            # this legacy fallback when no explicit mapping row exists at all.
+            legacy_mapping = (
+                db.query(ApiKeyModelAccess.id)
                 .filter(
-                    ApiCredential.id == model.discovered_by_credential_id,
-                    ApiCredential.user_id == owner_id,
-                    ApiCredential.provider_id == provider.id,
-                    ApiCredential.is_enabled.is_(True),
+                    ApiKeyModelAccess.credential_id == model.discovered_by_credential_id,
+                    ApiKeyModelAccess.model_id == model.id,
                 )
-                .scalar()
+                .first()
             )
-            if discovered:
-                accessible_ids.add(discovered)
+            if legacy_mapping is None:
+                discovered = (
+                    db.query(ApiCredential.id)
+                    .filter(
+                        ApiCredential.id == model.discovered_by_credential_id,
+                        ApiCredential.user_id == owner_id,
+                        ApiCredential.provider_id == provider.id,
+                        ApiCredential.is_enabled.is_(True),
+                    )
+                    .scalar()
+                )
+                if discovered:
+                    accessible_ids.add(discovered)
 
         if credential_id:
             if credential_id not in accessible_ids:
