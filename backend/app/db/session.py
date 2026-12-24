@@ -79,6 +79,9 @@ def seed_platform_defaults(db: Session) -> None:
                     "automations": False,
                     "excel_export": False,
                     "priority_models": False,
+                    "file_analysis": False,
+                    "voice_assistant": False,
+                    "phone_control": False,
                 },
                 "is_active": True,
                 "sort_order": 1,
@@ -101,6 +104,9 @@ def seed_platform_defaults(db: Session) -> None:
                     "automations": True,
                     "excel_export": True,
                     "priority_models": False,
+                    "file_analysis": True,
+                    "voice_assistant": True,
+                    "phone_control": True,
                 },
                 "is_active": True,
                 "sort_order": 2,
@@ -123,6 +129,9 @@ def seed_platform_defaults(db: Session) -> None:
                     "automations": True,
                     "excel_export": True,
                     "priority_models": True,
+                    "file_analysis": True,
+                    "voice_assistant": True,
+                    "phone_control": True,
                 },
                 "is_active": True,
                 "sort_order": 3,
@@ -134,6 +143,16 @@ def seed_platform_defaults(db: Session) -> None:
             if exists is None:
                 db.add(SubscriptionPlan(**plan_data))
                 changed = True
+            else:
+                current_permissions = dict(exists.feature_permissions or {})
+                for key, default_value in plan_data["feature_permissions"].items():
+                    current_permissions.setdefault(key, default_value)
+                if plan_data["slug"] == "free":
+                    current_permissions["ai_chat"] = True
+                    current_permissions["phone_control"] = False
+                if current_permissions != (exists.feature_permissions or {}):
+                    exists.feature_permissions = current_permissions
+                    changed = True
 
         if changed:
             db.commit()
