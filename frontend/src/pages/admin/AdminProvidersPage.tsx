@@ -73,6 +73,8 @@ export function AdminProvidersPage() {
   const [planAccessPreset, setPlanAccessPreset] = useState('all');
   const [creating, setCreating] = useState(false);
   const [credentialProvider, setCredentialProvider] = useState<AdminProviderRow | null>(null);
+  const [credentialToRotate, setCredentialToRotate] = useState<AdminCredentialRow | null>(null);
+  const [credentialToDelete, setCredentialToDelete] = useState<{ providerId: string; credential: AdminCredentialRow } | null>(null);
   const [credentialLabel, setCredentialLabel] = useState('Platform API Key');
   const [credentialValue, setCredentialValue] = useState('');
   const [savingCredential, setSavingCredential] = useState(false);
@@ -160,13 +162,27 @@ export function AdminProvidersPage() {
     if (!accessToken || !credentialProvider || !credentialValue.trim()) return;
     setSavingCredential(true);
     try {
-      await apiClient.post(
-        `/admin/providers/${credentialProvider.id}/credentials`,
-        { label: credentialLabel.trim() || 'Platform API Key', api_key: credentialValue.trim() },
-        accessToken,
-      );
-      addToast({ title: 'API key added securely', description: 'The secret is encrypted and will not be shown again.', type: 'success' });
+      const payload = { label: credentialLabel.trim() || 'Platform API Key', api_key: credentialValue.trim() };
+      if (credentialToRotate) {
+        await apiClient.patch(
+          `/admin/providers/${credentialProvider.id}/credentials/${credentialToRotate.id}`,
+          payload,
+          accessToken,
+        );
+      } else {
+        await apiClient.post(
+          `/admin/providers/${credentialProvider.id}/credentials`,
+          payload,
+          accessToken,
+        );
+      }
+      addToast({
+        title: credentialToRotate ? 'API key rotated' : 'API key added securely',
+        description: 'The secret is encrypted and its previous model access must be re-tested.',
+        type: 'success',
+      });
       setCredentialProvider(null);
+      setCredentialToRotate(null);
       setCredentialValue('');
       await loadProviders();
     } catch (err) {
@@ -177,6 +193,48 @@ export function AdminProvidersPage() {
       });
     } finally {
       setSavingCredential(false);
+    }
+  };
+
+  const handleToggleCredential = async (
+    providerId: string,
+    credential: AdminCredentialRow,
+    isEnabled: boolean,
+  ) => {
+    if (!accessToken) return;
+    try {
+      await apiClient.patch(
+        `/admin/providers/${providerId}/credentials/${credential.id}`,
+        { is_enabled: isEnabled },
+        accessToken,
+      );
+      addToast({ title: isEnabled ? 'API key enabled' : 'API key disabled', type: 'success' });
+      await loadProviders();
+    } catch (err) {
+      addToast({
+        title: 'API key update failed',
+        description: err instanceof ApiClientError ? err.message : 'Request failed.',
+        type: 'error',
+      });
+    }
+  };
+
+  const handleDeleteCredential = async () => {
+    if (!accessToken || !credentialToDelete) return;
+    try {
+      await apiClient.del(
+        `/admin/providers/${credentialToDelete.providerId}/credentials/${credentialToDelete.credential.id}`,
+        accessToken,
+      );
+      addToast({ title: 'API key deleted', type: 'warning' });
+      setCredentialToDelete(null);
+      await loadProviders();
+    } catch (err) {
+      addToast({
+        title: 'API key deletion failed',
+        description: err instanceof ApiClientError ? err.message : 'Request failed.',
+        type: 'error',
+      });
     }
   };
 
@@ -302,12 +360,35 @@ export function AdminProvidersPage() {
             <span className="text-xs text-[var(--text-muted)]">No key configured</span>
           ) : (
             row.credentials.map((credential) => (
-              <div key={credential.id} className="flex items-center gap-1.5 text-xs">
+              <div key={credential.id} className="flex flex-wrap items-center gap-1.5 text-xs">
                 <span>{credential.label}</span>
                 <span className="font-mono text-[var(--text-muted)]">••{credential.key_last4}</span>
                 <Badge variant={credential.is_enabled && credential.validation_status === 'valid' ? 'success' : 'warning'}>
                   {credential.is_enabled ? credential.validation_status : 'disabled'}
                 </Badge>
+                <Switch
+                  checked={credential.is_enabled}
+                  onChange={(enabled) => void handleToggleCredential(row.id, credential, enabled)}
+                />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setCredentialProvider(row);
+                    setCredentialToRotate(credential);
+                    setCredentialLabel(credential.label);
+                    setCredentialValue('');
+                  }}
+                >
+                  Rotate
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setCredentialToDelete({ providerId: row.id, credential })}
+                >
+                  Delete
+                </Button>
               </div>
             ))
           )}
@@ -355,6 +436,7 @@ export function AdminProvidersPage() {
                 icon={<Plus className="h-3.5 w-3.5" />}
                 onClick={() => {
                   setCredentialProvider(row);
+                  setCredentialToRotate(null);
                   setCredentialLabel('Platform API Key');
                   setCredentialValue('');
                 }}
@@ -575,7 +657,7 @@ export function AdminProvidersPage() {
       <Modal
         open={Boolean(credentialProvider)}
         onClose={() => setCredentialProvider(null)}
-        title={credentialProvider ? `Add API Key · ${credentialProvider.display_name}` : 'Add API Key'}
+        title={credentialProvider ? `${credentialToRotate ? 'Rotate' : 'Add'} API Key · ${credentialProvider.display_name}` : 'Add API Key'}
         subtitle="The key is encrypted on the backend. Its plaintext is never returned."
       >
         <form onSubmit={(e) => void handleAddCredential(e)} className="space-y-3">
@@ -598,10 +680,25 @@ export function AdminProvidersPage() {
               Cancel
             </Button>
             <Button type="submit" loading={savingCredential}>
-              Save Encrypted Key
+              {credentialToRotate ? 'Rotate Encrypted Key' : 'Save Encrypted Key'}
             </Button>
           </div>
         </form>
+      </Modal>
+      <Modal
+        open={Boolean(credentialToDelete)}
+        onClose={() => setCredentialToDelete(null)}
+        title="Delete API Key?"
+        subtitle="This removes the encrypted key and its model access mappings. This action cannot be undone."
+      >
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => setCredentialToDelete(null)}>
+            Cancel
+          </Button>
+          <Button variant="danger" onClick={() => void handleDeleteCredential()}>
+            Delete API Key
+          </Button>
+        </div>
       </Modal>
     </div>
   );
