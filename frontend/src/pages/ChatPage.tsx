@@ -266,12 +266,13 @@ export function ChatPage() {
       return;
     }
 
-    const effectiveModelId = targetConv.modelId || savedDefaultModel?.id || '';
-    const effectiveProviderId =
-      targetConv.providerId ||
-      models.find((m) => m.id === effectiveModelId)?.providerId ||
-      savedDefaultModel?.providerId ||
-      '';
+    // A conversation may remember a premium model from before subscription expiry.
+    // If that model is no longer allowed on the current plan, continue with the
+    // currently available default model instead of blocking normal chat.
+    const conversationModel = enabledModels.find((model) => model.id === targetConv.modelId);
+    const effectiveModel = conversationModel ?? savedDefaultModel;
+    const effectiveModelId = effectiveModel?.id ?? '';
+    const effectiveProviderId = effectiveModel?.providerId ?? '';
 
     if (!effectiveModelId) {
       addToast({
