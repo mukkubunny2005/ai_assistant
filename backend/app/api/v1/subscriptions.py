@@ -261,10 +261,22 @@ async def handle_payment_webhook(
         plan = get_plan_by_slug(db, plan_slug)
         existing = db.query(PaymentRecord).filter(PaymentRecord.external_payment_id == external_id).first()
         if existing and existing.status == "paid":
+            if existing.user_id != user_id or existing.plan_id != plan.id:
+                raise ConflictError("Payment reference does not match this user and subscription plan.")
             return {"status": "duplicate_ignored", "payment_id": existing.id}
-        if existing and existing.status == "pending":
-            db.delete(existing)
-            db.commit()
+        if existing is not None:
+            if existing.status != "pending":
+                raise ConflictError("Only a pending checkout can be marked as paid.")
+            if existing.user_id != user_id or existing.plan_id != plan.id:
+                raise ConflictError("Payment reference does not match this user and subscription plan.")
+            if existing.provider != provider:
+                raise ConflictError("Payment provider does not match the pending checkout.")
+            reported_amount = payload.get("amount_cents")
+            if reported_amount is not None and int(reported_amount) != existing.amount_cents:
+                raise ConflictError("Payment amount does not match the pending checkout.")
+            reported_currency = payload.get("currency")
+            if reported_currency is not None and str(reported_currency).upper() != existing.currency.upper():
+                raise ConflictError("Payment currency does not match the pending checkout.")
 
         sub, payment = activate_paid_subscription(
             db,
@@ -287,14 +299,23 @@ async def handle_payment_webhook(
     if event_type == "payment.failed":
         payment = db.query(PaymentRecord).filter(PaymentRecord.external_payment_id == external_id).first()
         if payment:
-            payment.status = "failed"
-            db.commit()
+            if payment.user_id != user_id:
+                raise ConflictError("Payment reference does not belong to this user.")
+            if payment.status == "paid":
+                raise ConflictError("A paid transaction cannot be marked as failed.")
+            if payment.status == "pending":
+                payment.status = "failed"
+                db.commit()
         return {"status": "recorded_failure"}
 
     if event_type == "payment.refunded":
         payment = db.query(PaymentRecord).filter(PaymentRecord.external_payment_id == external_id).first()
         if payment is None:
             raise NotFoundError("Payment record not found for refund.")
+        if payment.user_id != user_id:
+            raise ConflictError("Payment reference does not belong to this user.")
+        if payment.status != "paid":
+            raise ConflictError("Only a paid transaction can be refunded.")
         payment.status = "refunded"
         if payment.subscription_id:
             sub = db.get(UserSubscription, payment.subscription_id)
