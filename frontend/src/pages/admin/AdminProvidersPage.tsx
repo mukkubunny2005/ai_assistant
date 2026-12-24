@@ -413,11 +413,13 @@ export function AdminProvidersPage() {
       key: 'actions',
       header: 'Actions',
       render: (row) => {
-        const selectedCredentialId =
-          selectedCredentialByProvider[row.id] ??
-          row.credentials.find((credential) => credential.is_enabled)?.id ??
-          '';
         const enabledCredentials = row.credentials.filter((credential) => credential.is_enabled);
+        const configuredCredentialId = selectedCredentialByProvider[row.id];
+        const selectedCredentialId = enabledCredentials.some(
+          (credential) => credential.id === configuredCredentialId,
+        )
+          ? configuredCredentialId
+          : enabledCredentials[0]?.id ?? '';
         return (
           <div className="flex min-w-[240px] flex-col gap-2">
             <Select
