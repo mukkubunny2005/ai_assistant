@@ -46,8 +46,13 @@ interface AdminModelRow {
   provider_id: string;
   model_identifier: string;
   display_name: string;
+  capabilities: string[];
+  context_window: number;
+  max_output_limit: number;
   is_enabled: boolean;
   is_default: boolean;
+  last_tested_at: string | null;
+  last_error_summary: string | null;
   allowed_plan_slugs: string[];
   api_keys: Array<{ id: string; label: string; key_last4: string; validation_status: string }>;
 }
@@ -476,6 +481,17 @@ export function AdminProvidersPage() {
         <div>
           <p className="font-medium text-[var(--text-primary)]">{row.display_name}</p>
           <p className="font-mono text-xs text-[var(--text-muted)]">{row.model_identifier}</p>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            Context: {row.context_window.toLocaleString()} · Max output: {row.max_output_limit.toLocaleString()}
+          </p>
+          <div className="mt-1 flex flex-wrap gap-1">
+            {row.capabilities.map((capability) => (
+              <Badge key={capability} variant="default">{capability}</Badge>
+            ))}
+          </div>
+          {row.last_error_summary && (
+            <p className="mt-1 text-[11px] text-rose-400">{row.last_error_summary}</p>
+          )}
         </div>
       ),
     },
