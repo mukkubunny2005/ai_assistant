@@ -675,9 +675,28 @@ def admin_refund_payment(
 # --- Admin Global AI Providers & Plan-Based Models ---
 @router.get("/providers")
 def admin_list_providers(db: Session = Depends(get_db)):
-    providers = db.query(AIProvider).order_by(AIProvider.created_at.desc()).all()
-    models = db.query(AIModel).all()
-    test_errors = db.query(ProviderTestLog).filter(ProviderTestLog.status == "failed").count()
+    providers = (
+        db.query(AIProvider)
+        .filter(AIProvider.is_global_admin_managed.is_(True))
+        .order_by(AIProvider.created_at.desc())
+        .all()
+    )
+    provider_ids = [provider.id for provider in providers]
+    models = (
+        db.query(AIModel).filter(AIModel.provider_id.in_(provider_ids)).all()
+        if provider_ids
+        else []
+    )
+    test_errors = (
+        db.query(ProviderTestLog)
+        .filter(
+            ProviderTestLog.status == "failed",
+            ProviderTestLog.provider_id.in_(provider_ids),
+        )
+        .count()
+        if provider_ids
+        else 0
+    )
     return {
         "providers": [
             {
