@@ -167,7 +167,10 @@ def broadcast_system_notification(
 
 
 @router.get("/dashboard")
-def get_admin_dashboard(db: Session = Depends(get_db)):
+def get_admin_dashboard(
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     seed_platform_defaults(db)
     now = datetime.now(timezone.utc)
     profiles = db.query(Profile).all()
@@ -288,6 +291,7 @@ def list_users(
     sort_by: str = "created_at",
     page: int = 1,
     page_size: int = 20,
+    admin: AuthenticatedUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Search, filter, sort, and paginate users without exposing private conversations or memories."""
@@ -384,7 +388,11 @@ def list_users(
 
 
 @router.get("/users/{user_id}")
-def get_user_detail(user_id: str, db: Session = Depends(get_db)):
+def get_user_detail(
+    user_id: str,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     """Return user profile, subscription, and usage summary while excluding private chats/memories."""
     profile = db.get(Profile, user_id)
     if profile is None:
@@ -543,7 +551,10 @@ def admin_assign_or_extend_subscription(
 
 # --- Plans & Payments ---
 @router.get("/plans")
-def admin_list_plans(db: Session = Depends(get_db)):
+def admin_list_plans(
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     seed_platform_defaults(db)
     plans = db.query(SubscriptionPlan).order_by(SubscriptionPlan.sort_order.asc()).all()
     return [
@@ -644,7 +655,10 @@ def admin_update_plan(
 
 
 @router.get("/payments")
-def admin_list_payments(db: Session = Depends(get_db)):
+def admin_list_payments(
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     rows = db.query(PaymentRecord).order_by(PaymentRecord.created_at.desc()).limit(100).all()
     return [
         {
@@ -1128,7 +1142,10 @@ async def admin_test_global_model(
 
 
 @router.get("/analytics")
-def admin_usage_analytics(db: Session = Depends(get_db)):
+def admin_usage_analytics(
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     """Return user-wise, model-wise, and daily usage/token/cost analytics without private chat content."""
     now = datetime.now(timezone.utc)
     profiles = {p.id: p for p in db.query(Profile).all()}
@@ -1232,7 +1249,10 @@ def admin_usage_analytics(db: Session = Depends(get_db)):
 
 # --- App Control Center ---
 @router.get("/app-controls")
-def admin_get_app_controls(db: Session = Depends(get_db)):
+def admin_get_app_controls(
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     seed_platform_defaults(db)
     ctrl = db.get(GlobalAppControl, "global")
     assert ctrl is not None
