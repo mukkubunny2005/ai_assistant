@@ -58,6 +58,7 @@ export type ModelCapability = 'chat' | 'streaming' | 'vision' | 'tools' | 'json'
 export interface AIModel {
   id: string;
   providerId: string;
+  isGlobalAdminManaged: boolean;
   modelIdentifier: string;
   displayName: string;
   source: 'discovered' | 'manual';
