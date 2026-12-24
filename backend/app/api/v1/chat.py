@@ -140,6 +140,7 @@ async def create_chat_completion(
         temperature=body.temperature,
         max_output_tokens=body.max_output_tokens,
         system_instructions=body.system_instructions,
+        attachment_ids=body.attachment_ids,
     )
     return {
         "user_message": ChatMessageOut.model_validate(user_msg),

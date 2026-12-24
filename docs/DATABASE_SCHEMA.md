@@ -1,6 +1,6 @@
 # Database Schema Design (Supabase PostgreSQL)
 
-> **Status:** Migrations `001`–`004` implemented and applied to Supabase PostgreSQL (`db.zhqbyriokafxtbpyvway.supabase.co`).
+> **Status:** Migrations `001`–`005` implemented and applied to Supabase PostgreSQL (`db.zhqbyriokafxtbpyvway.supabase.co`).
 
 ## 1. Design Principles
 
@@ -27,7 +27,9 @@
 | `tasks` | User tasks (pending & finished) | `id (PK)`, `user_id`, `title`, `description`, `status` (`pending`\|`in_progress`\|`scheduled`\|`completed`\|`cancelled`), `priority`, `due_at`, `scheduled_for`, `completed_at` |
 | `automations` | User-defined automation rules | `id (PK)`, `user_id`, `name`, `description`, `trigger_type`, `trigger_config (JSONB)`, `action_type`, `action_config (JSONB)`, `requires_confirmation`, `is_authorized`, `is_enabled`, `last_run_at` |
 | `automation_logs` | Automation execution history | `id (PK)`, `user_id`, `automation_id (FK automations)`, `status` (`success`\|`failed`\|`skipped`), `started_at`, `finished_at`, `summary`, `error_details` |
-| `devices` | Future device management prep | `id (PK)`, `user_id`, `device_name`, `device_type`, `platform`, `status` (`pending`\|`authorized`\|`revoked`), `last_sync_at`, `device_settings (JSONB)` |
+| `devices` | Future device management prep | `id (PK)`, `user_id`, `device_name`, `device_type`, `platform`, `status` (`pending`\|`authorized`\|`revoked`), `last_sync_at`, `device_settings (JSONB)`, `app_version`, `device_token_hash` |
+| `uploaded_files` | Private uploaded docs & images | `id (PK)`, `user_id`, `filename`, `file_ext`, `mime_type`, `size_bytes`, `sha256_hash`, `extracted_text`, `summary_preview`, `metadata (JSONB)`, `image_b64`, `retention_days` |
+| `file_analyses` | AI Q&A history on uploaded files | `id (PK)`, `user_id`, `file_id (FK uploaded_files)`, `provider_id`, `model_identifier`, `prompt`, `response`, `status`, `latency_ms`, `usage_metadata (JSONB)` |
 | `permissions` | Consent & feature permissions | `id (PK)`, `user_id`, `permission_key`, `granted`, `granted_at`, `revoked_at`, `notes` |
 | `audit_logs` | Security & sensitive action trail | `id (PK)`, `user_id`, `action`, `resource_type`, `resource_id`, `status`, `ip_address`, `user_agent`, `metadata (JSONB)` |
 | `notifications` | User alerts & system notices | `id (PK)`, `user_id`, `category` (`provider`\|`api_key`\|`task`\|`automation`\|`security`\|`system`), `severity`, `title`, `message`, `is_read`, `read_at` |
@@ -38,7 +40,7 @@
 | `payments` | Idempotent billing & refund ledger | `id (PK)`, `user_id`, `plan_id`, `subscription_id`, `external_payment_id (UNIQUE)`, `provider`, `amount_cents`, `currency`, `status`, `paid_at` |
 | `feature_permissions` | Plan feature capability overrides | `id (PK)`, `plan_id (FK subscription_plans)`, `feature_key`, `is_enabled` |
 | `user_memory` | Strictly isolated user AI memory | `id (PK)`, `user_id`, `memory_key`, `content`, `category`, `importance` |
-| `usage_logs` | Per-user AI quota & latency log | `id (PK)`, `user_id`, `provider_id`, `model_identifier`, `status`, `latency_ms` |
+| `usage_logs` | Per-user AI quota, token & cost log | `id (PK)`, `user_id`, `provider_id`, `model_identifier`, `status`, `latency_ms`, `tokens_reported`, `input_tokens`, `output_tokens`, `estimated_cost_usd`, `cost_source` |
 | `global_app_controls` | Maintenance, AI stop & trial config | `id ('global')`, `maintenance_mode`, `emergency_ai_stop`, `min_supported_app_version`, `trial_duration_days`, `announcement_*`, `enabled_features`, `provider_availability` |
 | `admin_audit_logs` | Immutable administrator action log | `id (PK)`, `admin_user_id`, `action`, `target_type`, `target_id`, `details (JSONB)`, `ip_address` |
 

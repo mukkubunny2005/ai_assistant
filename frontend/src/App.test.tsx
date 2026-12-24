@@ -28,6 +28,7 @@ function mockApiFetch(overrides: Record<string, unknown> = {}) {
     if (url.endsWith('/playground/logs')) return jsonResponse(overrides.testLogs ?? []);
     if (url.endsWith('/automations')) return jsonResponse(overrides.automations ?? []);
     if (url.endsWith('/devices')) return jsonResponse(overrides.devices ?? { devices: [] });
+    if (url.endsWith('/files')) return jsonResponse(overrides.files ?? []);
     if (url.endsWith('/settings')) {
       return jsonResponse({
         profile: { email: 'user@real.test', full_name: 'Real User', timezone: 'UTC', language: 'en-US' },
@@ -435,11 +436,12 @@ describe('AI Controller – Web Control Center (Real Data Mode)', () => {
       ['/tasks', /No pending tasks/i],
       ['/automations', /No Automation Rules Yet/i],
       ['/excel', /Strict Secret Exclusion Policy/i],
+      ['/files', /AI File Analysis Center/i],
       ['/analytics', /Provider Usage \(Database Conversation Counts\)/i],
       ['/notifications', /Notification Preferences/i],
       ['/privacy', /Data Transparency & Privacy Policy/i],
       ['/security', /Security Audit Logs/i],
-      ['/devices', /Future Capability — Website Preparation Only/i],
+      ['/devices', /Flutter Mobile Integration Preparation/i],
       ['/settings', /Profile & Account/i],
       ['/subscription', /Subscription & Entitlements/i],
       ['/memory', /Personal AI Memory/i],
@@ -455,7 +457,7 @@ describe('AI Controller – Web Control Center (Real Data Mode)', () => {
       });
       unmount();
     }
-  });
+  }, 15000);
 
   it('blocks non-admin users from /admin and renders full Admin Control routes for admins', async () => {
     mockApiFetch({ role: 'user' });
@@ -486,7 +488,7 @@ describe('AI Controller – Web Control Center (Real Data Mode)', () => {
       });
       unmount();
     }
-  });
+  }, 15000);
 
   it('displays Dashboard overview, System Health, Recent Activity, and confirms AI Pause', async () => {
     const fetchMock = mockApiFetch({

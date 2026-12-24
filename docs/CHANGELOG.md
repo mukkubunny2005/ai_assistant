@@ -2,6 +2,13 @@
 
 All notable changes to **AI Controller – Web Control Center** are documented here after each phase.
 
+## [1.4.0] - 2026-12-24 (Complete System Audit, AI File Analysis Center, Advanced Analytics, Latency & Lazy Splitting)
+### Added & Fixed
+- **Database Migration 005 ([005_files_analytics_mobile.sql](../backend/migrations/005_files_analytics_mobile.sql)):** Applied cleanly to live Supabase PostgreSQL (`db.zhqbyriokafxtbpyvway.supabase.co:5432/postgres`), adding `uploaded_files` & `file_analyses` with strict RLS, extending `usage_logs` (`input_tokens`, `output_tokens`, `estimated_cost_usd`, `cost_source`), `chat_messages.attachment_ids`, and `devices.app_version`.
+- **AI File Analysis Center (`/files`, `file_service.py`, `files.py`):** Added validated multi-format uploads (`PDF` via `pypdf>=7.4.2`, `DOCX`, `PPTX`, `XLSX`, `CSV`, `TXT/MD/JSON`, `PNG/JPG/JPEG/WEBP`), AI Q&A/summarization, retention policies, purge, deletion, and Chat attachment integration (`attachment_ids`).
+- **Advanced Token & Cost Analytics (`/analytics`, `/api/v1/analytics/overview`, `/api/v1/admin/analytics`):** Added input/output token breakdown, public reference cost estimation solely on reported tokens, model-wise latency/error reports, 30-day trend chart, and user-wise admin analytics.
+- **Performance, Retry & Security Hardening:** Added single-request `/api/v1/bootstrap`, `run_parallel_queries`, auth TTL cache + throttled `last_active_at` commits, `AdminRoute` loading guard, `React.lazy` route code splitting, transient `5xx`/network retry (`call_with_transient_retry`), `list_users` N+1 fix, `POST /api/v1/auth/register` direct signup without email verification, and `/devices/register` + `/devices/{id}/sync` mobile sync endpoints.
+
 ## [1.3.0] - 2026-12-24 (Complete Interconnected AI Engine & Multi-Key Discovery)
 ### Added
 - **Database Migration 004 ([004_ai_engine_complete.sql](../backend/migrations/004_ai_engine_complete.sql)):** Applied cleanly to live Supabase PostgreSQL (`db.zhqbyriokafxtbpyvway.supabase.co:5432/postgres`), adding `api_key_model_access`, `model_test_sessions`, `model_test_messages`, expanded `ai_providers.provider_type` (`1..64` chars), per-key usage/error columns, and `default_credential_id` / `fallback_credential_id` on `app_settings`.

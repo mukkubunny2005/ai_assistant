@@ -5,9 +5,17 @@ from datetime import datetime, timezone
 import json
 from sqlalchemy.orm import Session
 from app.core.errors import AppError, ConflictError, NotFoundError
-from app.integrations.base import ChatRequestPayload
+from app.integrations.base import ChatRequestPayload, call_with_transient_retry
 from app.integrations.registry import get_provider_adapter
-from app.models.entities import AIModel, AIProvider, AppSetting, ChatMessage, Conversation, UserMemory
+from app.models.entities import (
+    AIModel,
+    AIProvider,
+    AppSetting,
+    ChatMessage,
+    Conversation,
+    UploadedFile,
+    UserMemory,
+)
 from app.services.provider_service import (
     get_accessible_model,
     get_accessible_provider,
@@ -15,6 +23,7 @@ from app.services.provider_service import (
 )
 from app.services.subscription_service import (
     enforce_ai_request_allowed,
+    extract_token_metrics,
     record_usage_log,
 )
 
@@ -186,6 +195,7 @@ async def execute_chat_completion(
     temperature: float | None = None,
     max_output_tokens: int | None = None,
     system_instructions: str | None = None,
+    attachment_ids: list[str] | None = None,
 ) -> tuple[ChatMessage, ChatMessage]:
     conv = get_owned_conversation(db, user_id, conversation_id)
     settings_row, provider, model, temp, max_tok, sys_prompt, turns = _resolve_chat_context(
@@ -204,11 +214,26 @@ async def execute_chat_completion(
 
     cred, api_key = get_decrypted_key_for_provider(db, user_id, provider)
 
+    clean_attachment_ids = [aid for aid in (attachment_ids or []) if aid]
+    attachment_blocks: list[str] = []
+    if clean_attachment_ids:
+        attached_files = (
+            db.query(UploadedFile)
+            .filter(UploadedFile.user_id == user_id, UploadedFile.id.in_(clean_attachment_ids))
+            .all()
+        )
+        if len(attached_files) != len(set(clean_attachment_ids)):
+            raise NotFoundError("One or more attached files could not be accessed.")
+        for f in attached_files:
+            excerpt = (f.extracted_text or "")[:12_000]
+            attachment_blocks.append(f"[Attached File: {f.filename} ({f.mime_type})]\n{excerpt}")
+
     user_msg = ChatMessage(
         user_id=user_id,
         conversation_id=conv.id,
         role="user",
         content=prompt,
+        attachment_ids=clean_attachment_ids,
         status="completed",
     )
     db.add(user_msg)
@@ -221,6 +246,11 @@ async def execute_chat_completion(
     db.refresh(user_msg)
 
     history = _load_history_messages(db, conv.id, turns)
+    if attachment_blocks and history and history[-1]["role"] == "user":
+        history[-1] = {
+            "role": "user",
+            "content": "\n\n".join(attachment_blocks) + f"\n\nUser Message: {history[-1]['content']}",
+        }
     payload = ChatRequestPayload(
         model_identifier=model.model_identifier,
         messages=history,
@@ -230,7 +260,7 @@ async def execute_chat_completion(
     )
 
     adapter = get_provider_adapter(provider.provider_type, provider.base_url)
-    result = await adapter.generate_chat(api_key, payload)
+    result = await call_with_transient_retry(lambda: adapter.generate_chat(api_key, payload))
     used_provider = provider
     used_model = model
     used_cred = cred
@@ -257,7 +287,9 @@ async def execute_chat_completion(
                     temperature=temp,
                     max_output_tokens=min(max_tok, fb_model.max_output_limit),
                 )
-                fb_result = await fb_adapter.generate_chat(fb_key, fb_payload)
+                fb_result = await call_with_transient_retry(
+                    lambda: fb_adapter.generate_chat(fb_key, fb_payload)
+                )
                 if fb_result.success:
                     result = fb_result
                     used_provider = fb_provider
@@ -292,6 +324,9 @@ async def execute_chat_completion(
     db.commit()
     db.refresh(assistant_msg)
 
+    in_tok, out_tok, tot_tok, est_cost, cost_src = extract_token_metrics(
+        result.usage_metadata, used_model.model_identifier
+    )
     record_usage_log(
         db,
         user_id=user_id,
@@ -300,7 +335,11 @@ async def execute_chat_completion(
         request_type="chat",
         status="success" if result.success else "failed",
         latency_ms=result.latency_ms,
-        tokens_reported=_extract_total_tokens(result.usage_metadata),
+        tokens_reported=tot_tok,
+        input_tokens=in_tok,
+        output_tokens=out_tok,
+        estimated_cost_usd=est_cost,
+        cost_source=cost_src,
     )
     return user_msg, assistant_msg
 

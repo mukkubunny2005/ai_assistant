@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 from app.core.errors import ConflictError, NotFoundError
-from app.integrations.base import ChatRequestPayload
+from app.integrations.base import ChatRequestPayload, call_with_transient_retry
 from app.models.entities import (
     ModelTestMessage,
     ModelTestSession,
@@ -16,6 +16,7 @@ from app.services.provider_service import (
     get_owned_model,
     get_owned_provider,
 )
+from app.services.subscription_service import extract_token_metrics
 
 
 def _extract_total_tokens(usage_metadata: dict | None) -> int | None:
@@ -59,14 +60,16 @@ async def run_playground_prompt(
     )
     adapter = provider_service.get_provider_adapter(provider.provider_type, provider.base_url)
 
-    completion = await adapter.generate_chat(
-        api_key,
-        ChatRequestPayload(
-            model_identifier=model_identifier,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.2,
-            max_output_tokens=1024,
-        ),
+    completion = await call_with_transient_retry(
+        lambda: adapter.generate_chat(
+            api_key,
+            ChatRequestPayload(
+                model_identifier=model_identifier,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.2,
+                max_output_tokens=1024,
+            ),
+        )
     )
 
     now = datetime.now(timezone.utc)
@@ -79,6 +82,9 @@ async def run_playground_prompt(
     else:
         cred.last_error_summary = completion.error_summary
 
+    in_tok, out_tok, tot_tok, est_cost, cost_src = extract_token_metrics(
+        completion.usage_metadata, model_identifier
+    )
     db.add(
         UsageLog(
             user_id=user_id,
@@ -88,7 +94,11 @@ async def run_playground_prompt(
             request_type="playground",
             status="success" if completion.success else "failed",
             latency_ms=completion.latency_ms,
-            tokens_reported=_extract_total_tokens(completion.usage_metadata),
+            tokens_reported=tot_tok,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            estimated_cost_usd=est_cost,
+            cost_source=cost_src,
             error_summary=None if completion.success else completion.error_summary,
         )
     )
@@ -187,14 +197,16 @@ async def send_playground_session_message(
     messages_payload = [{"role": m.role, "content": m.content} for m in history]
 
     adapter = provider_service.get_provider_adapter(provider.provider_type, provider.base_url)
-    completion = await adapter.generate_chat(
-        api_key,
-        ChatRequestPayload(
-            model_identifier=model.model_identifier,
-            messages=messages_payload,
-            temperature=temperature,
-            max_output_tokens=min(max_output_tokens, model.max_output_limit),
-        ),
+    completion = await call_with_transient_retry(
+        lambda: adapter.generate_chat(
+            api_key,
+            ChatRequestPayload(
+                model_identifier=model.model_identifier,
+                messages=messages_payload,
+                temperature=temperature,
+                max_output_tokens=min(max_output_tokens, model.max_output_limit),
+            ),
+        )
     )
 
     now = datetime.now(timezone.utc)
@@ -211,6 +223,9 @@ async def send_playground_session_message(
         cred.last_error_summary = completion.error_summary
         model.last_error_summary = completion.error_summary
 
+    in_tok, out_tok, tot_tok, est_cost, cost_src = extract_token_metrics(
+        completion.usage_metadata, model.model_identifier
+    )
     assistant_msg = ModelTestMessage(
         user_id=user_id,
         session_id=session.id,
@@ -236,7 +251,11 @@ async def send_playground_session_message(
             request_type="playground",
             status="success" if completion.success else "failed",
             latency_ms=completion.latency_ms,
-            tokens_reported=_extract_total_tokens(completion.usage_metadata),
+            tokens_reported=tot_tok,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            estimated_cost_usd=est_cost,
+            cost_source=cost_src,
             error_summary=None if completion.success else completion.error_summary,
         )
     )

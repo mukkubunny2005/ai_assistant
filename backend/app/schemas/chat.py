@@ -30,6 +30,7 @@ class ChatMessageOut(BaseModel):
     latency_ms: int | None = None
     usage_metadata: dict | None = None
     usage_source: str
+    attachment_ids: list[str] = Field(default_factory=list)
     error_message: str | None = None
     created_at: datetime
 
@@ -58,6 +59,7 @@ class ChatCompletionRequest(BaseModel):
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     max_output_tokens: int | None = Field(default=None, ge=16, le=200000)
     system_instructions: str | None = None
+    attachment_ids: list[str] = Field(default_factory=list)
 
 
 class ChatRegenerateRequest(BaseModel):

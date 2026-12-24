@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Cpu,
   Crown,
+  FileSearch,
   FileSpreadsheet,
   FlaskConical,
   KeyRound,
@@ -97,6 +98,13 @@ export const NAV_ITEMS: NavItem[] = [
     icon: FileSpreadsheet,
     group: 'Operations',
     description: 'OpenPyXL exports and validated configuration imports',
+  },
+  {
+    path: '/files',
+    label: 'File Analysis',
+    icon: FileSearch,
+    group: 'Operations',
+    description: 'Upload PDF, DOCX, PPTX, XLSX, CSV & images for AI analysis',
   },
   {
     path: '/analytics',

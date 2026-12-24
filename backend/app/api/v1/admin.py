@@ -295,10 +295,52 @@ def list_users(
         query = query.order_by(Profile.created_at.desc())
 
     all_rows = query.all()
+    now = datetime.now(timezone.utc)
+    plans = {pl.id: pl for pl in db.query(SubscriptionPlan).all()}
+    subscriptions = db.query(UserSubscription).order_by(UserSubscription.created_at.desc()).all()
+    latest_sub: dict[str, UserSubscription] = {}
+    for s in subscriptions:
+        if s.user_id not in latest_sub:
+            latest_sub[s.user_id] = s
+
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    usage_rows = db.query(UsageLog).filter(UsageLog.status == "success", UsageLog.created_at >= month_start).all()
+    daily_usage_map: dict[str, int] = {}
+    monthly_usage_map: dict[str, int] = {}
+    for u in usage_rows:
+        monthly_usage_map[u.user_id] = monthly_usage_map.get(u.user_id, 0) + 1
+        u_dt = u.created_at if u.created_at.tzinfo is not None else u.created_at.replace(tzinfo=timezone.utc)
+        if u_dt >= day_start:
+            daily_usage_map[u.user_id] = daily_usage_map.get(u.user_id, 0) + 1
+
     enriched = []
     for p in all_rows:
-        ent = resolve_effective_entitlements(db, user_id=p.id, email=p.email)
-        if plan_filter != "all" and ent.plan.slug != plan_filter:
+        sub = latest_sub.get(p.id)
+        if sub is None:
+            ent = resolve_effective_entitlements(db, user_id=p.id, email=p.email)
+            plan_slug = ent.plan.slug
+            plan_name = ent.plan.name
+            sub_status = ent.subscription.status
+            expires_at = ent.subscription.expires_at
+        else:
+            exp_dt = sub.expires_at
+            if exp_dt is not None and exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+            if sub.status in {"trial", "active"} and exp_dt is not None and exp_dt <= now:
+                ent = resolve_effective_entitlements(db, user_id=p.id, email=p.email)
+                plan_slug = ent.plan.slug
+                plan_name = ent.plan.name
+                sub_status = ent.subscription.status
+                expires_at = ent.subscription.expires_at
+            else:
+                plan_obj = plans.get(sub.plan_id)
+                plan_slug = plan_obj.slug if plan_obj else "free"
+                plan_name = plan_obj.name if plan_obj else "Free"
+                sub_status = sub.status
+                expires_at = sub.expires_at
+
+        if plan_filter != "all" and plan_slug != plan_filter:
             continue
         enriched.append(
             {
@@ -309,12 +351,12 @@ def list_users(
                 "account_status": p.account_status,
                 "created_at": p.created_at,
                 "last_active_at": p.last_active_at,
-                "plan_slug": ent.plan.slug,
-                "plan_name": ent.plan.name,
-                "subscription_status": ent.subscription.status,
-                "expires_at": ent.subscription.expires_at,
-                "daily_ai_used": ent.daily_ai_used,
-                "monthly_ai_used": ent.monthly_ai_used,
+                "plan_slug": plan_slug,
+                "plan_name": plan_name,
+                "subscription_status": sub_status,
+                "expires_at": expires_at,
+                "daily_ai_used": daily_usage_map.get(p.id, 0),
+                "monthly_ai_used": monthly_usage_map.get(p.id, 0),
             }
         )
 
@@ -759,6 +801,109 @@ def admin_update_model_access(
         ip_address=request.client.host if request.client else None,
     )
     return {"id": model.id, "is_enabled": model.is_enabled, "allowed_plan_slugs": model.allowed_plan_slugs}
+
+
+@router.get("/analytics")
+def admin_usage_analytics(db: Session = Depends(get_db)):
+    """Return user-wise, model-wise, and daily usage/token/cost analytics without private chat content."""
+    now = datetime.now(timezone.utc)
+    profiles = {p.id: p for p in db.query(Profile).all()}
+    usage_rows = db.query(UsageLog).order_by(UsageLog.created_at.desc()).limit(2000).all()
+
+    user_buckets: dict[str, dict] = {}
+    model_buckets: dict[str, dict] = {}
+    daily_buckets: dict[str, dict] = {}
+
+    for u in usage_rows:
+        in_t = u.input_tokens or 0
+        out_t = u.output_tokens or 0
+        tot_t = u.tokens_reported if u.tokens_reported is not None else (in_t + out_t)
+        cost = float(u.estimated_cost_usd or 0.0)
+        is_failed = u.status != "success"
+
+        prof = profiles.get(u.user_id)
+        u_entry = user_buckets.setdefault(
+            u.user_id,
+            {
+                "user_id": u.user_id,
+                "email": prof.email if prof else u.user_id,
+                "requests": 0,
+                "failed_requests": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "total_tokens": 0,
+                "estimated_cost_usd": 0.0,
+            },
+        )
+        u_entry["requests"] += 1
+        if is_failed:
+            u_entry["failed_requests"] += 1
+        u_entry["input_tokens"] += in_t
+        u_entry["output_tokens"] += out_t
+        u_entry["total_tokens"] += tot_t
+        u_entry["estimated_cost_usd"] = round(u_entry["estimated_cost_usd"] + cost, 6)
+
+        mod_key = u.model_identifier or "unspecified"
+        m_entry = model_buckets.setdefault(
+            mod_key,
+            {
+                "model_identifier": mod_key,
+                "requests": 0,
+                "failed_requests": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "total_tokens": 0,
+                "estimated_cost_usd": 0.0,
+                "latencies": [],
+            },
+        )
+        m_entry["requests"] += 1
+        if is_failed:
+            m_entry["failed_requests"] += 1
+        m_entry["input_tokens"] += in_t
+        m_entry["output_tokens"] += out_t
+        m_entry["total_tokens"] += tot_t
+        m_entry["estimated_cost_usd"] = round(m_entry["estimated_cost_usd"] + cost, 6)
+        if u.latency_ms is not None:
+            m_entry["latencies"].append(u.latency_ms)
+
+        u_dt = u.created_at if u.created_at.tzinfo is not None else u.created_at.replace(tzinfo=timezone.utc)
+        if u_dt >= now - timedelta(days=30):
+            day_key = u_dt.strftime("%Y-%m-%d")
+            d_entry = daily_buckets.setdefault(
+                day_key,
+                {"date": day_key, "requests": 0, "failed": 0, "tokens": 0, "estimated_cost_usd": 0.0},
+            )
+            d_entry["requests"] += 1
+            if is_failed:
+                d_entry["failed"] += 1
+            d_entry["tokens"] += tot_t
+            d_entry["estimated_cost_usd"] = round(d_entry["estimated_cost_usd"] + cost, 6)
+
+    model_summary = [
+        {
+            "model_identifier": m["model_identifier"],
+            "requests": m["requests"],
+            "failed_requests": m["failed_requests"],
+            "input_tokens": m["input_tokens"],
+            "output_tokens": m["output_tokens"],
+            "total_tokens": m["total_tokens"],
+            "estimated_cost_usd": m["estimated_cost_usd"],
+            "avg_latency_ms": round(sum(m["latencies"]) / len(m["latencies"])) if m["latencies"] else None,
+        }
+        for m in sorted(model_buckets.values(), key=lambda x: x["requests"], reverse=True)
+    ]
+
+    return {
+        "total_requests": len(usage_rows),
+        "total_input_tokens": sum(u["input_tokens"] for u in user_buckets.values()),
+        "total_output_tokens": sum(u["output_tokens"] for u in user_buckets.values()),
+        "total_tokens": sum(u["total_tokens"] for u in user_buckets.values()),
+        "total_estimated_cost_usd": round(sum(u["estimated_cost_usd"] for u in user_buckets.values()), 6),
+        "user_usage": sorted(user_buckets.values(), key=lambda x: x["requests"], reverse=True),
+        "model_usage": model_summary,
+        "daily_usage": sorted(daily_buckets.values(), key=lambda x: x["date"]),
+    }
 
 
 # --- App Control Center ---

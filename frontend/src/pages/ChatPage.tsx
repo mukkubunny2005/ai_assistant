@@ -7,6 +7,7 @@ import {
   Eraser,
   Info,
   MessageSquarePlus,
+  Paperclip,
   Pencil,
   RefreshCw,
   Search,
@@ -16,7 +17,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { MarkdownRenderer } from '../components/chat/MarkdownRenderer';
 import {
   Badge,
@@ -32,7 +33,7 @@ import {
 } from '../components/ui';
 import { useAppState } from '../contexts/appStateStore';
 import { useToast } from '../contexts/toastStore';
-import { apiClient } from '../services/apiClient';
+import { API_BASE_URL, apiClient } from '../services/apiClient';
 import type { ChatMessage, Conversation } from '../types/domain';
 
 function groupLabel(isoDate: string): 'Today' | 'Yesterday' | 'Older' {
@@ -68,6 +69,8 @@ export function ChatPage() {
   const [renameText, setRenameText] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [attachedFiles, setAttachedFiles] = useState<Array<{ id: string; filename: string }>>([]);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
 
   const activeConversation = conversations.find((c) => c.id === activeId) ?? conversations[0] ?? null;
   const activeConversationId = activeConversation?.id ?? null;
@@ -298,9 +301,14 @@ export function ChatPage() {
       ),
     );
 
+    const currentAttachments = attachedFiles.map((f) => f.id);
+    if (currentAttachments.length > 0) {
+      setAttachedFiles([]);
+    }
+
     setIsProcessing(true);
     try {
-      if (aiConfig.streamResponses) {
+      if (aiConfig.streamResponses && currentAttachments.length === 0) {
         const streamMsgId = `msg-${Date.now()}-stream`;
         setConversations((prev) =>
           prev.map((c) =>
@@ -372,6 +380,7 @@ export function ChatPage() {
             temperature: aiConfig.temperature,
             max_output_tokens: aiConfig.maxOutputTokens,
             system_instructions: targetConv.systemInstructionsOverride,
+            attachment_ids: currentAttachments,
           },
           accessToken,
         );
@@ -490,6 +499,37 @@ export function ChatPage() {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void handleSend();
+    }
+  };
+
+  const handleAttachFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !accessToken) return;
+    setUploadingAttachment(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('retention_days', '30');
+      const res = await fetch(`${API_BASE_URL}/files/upload`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}` },
+        body: formData,
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(payload?.error?.message ?? `Attachment upload failed (HTTP ${res.status})`);
+      }
+      setAttachedFiles((prev) => [...prev, { id: payload.id, filename: payload.filename }]);
+      addToast({ title: `Attached ${payload.filename}`, type: 'success' });
+    } catch (err) {
+      addToast({
+        title: 'File attachment failed',
+        description: err instanceof Error ? err.message : 'Unable to upload attachment.',
+        type: 'error',
+      });
+    } finally {
+      setUploadingAttachment(false);
     }
   };
 
@@ -937,7 +977,44 @@ export function ChatPage() {
                 onSubmit={handleSend}
                 className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:p-4"
               >
+                {attachedFiles.length > 0 && (
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {attachedFiles.map((f) => (
+                      <span
+                        key={f.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/35 bg-violet-500/15 px-2.5 py-1 text-[11px] text-[var(--text-primary)]"
+                      >
+                        <Paperclip className="h-3 w-3 text-[var(--accent-neon)]" />
+                        <span>{f.filename}</span>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${f.filename}`}
+                          onClick={() =>
+                            setAttachedFiles((prev) => prev.filter((item) => item.id !== f.id))
+                          }
+                          className="text-[var(--text-muted)] hover:text-rose-400"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div className="flex items-end gap-2">
+                  <label
+                    title="Attach file (PDF, DOCX, PPTX, XLSX, CSV, TXT, PNG/JPG)"
+                    className="flex h-[54px] shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3 text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--accent-neon)]"
+                  >
+                    <Paperclip className={`h-4 w-4 ${uploadingAttachment ? 'animate-pulse' : ''}`} />
+                    <input
+                      type="file"
+                      className="hidden"
+                      aria-label="Attach file"
+                      accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.json,.png,.jpg,.jpeg,.webp"
+                      onChange={handleAttachFile}
+                      disabled={uploadingAttachment || isProcessing}
+                    />
+                  </label>
                   <div className="flex-1">
                     <Textarea
                       aria-label="Message input"

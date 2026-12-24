@@ -1,9 +1,29 @@
-import { Activity, BarChart3, Clock, Cpu, MessageSquare } from 'lucide-react';
+import { Activity, AlertTriangle, BarChart3, Clock, Coins, Cpu, MessageSquare, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { MiniBarChart } from '../components/dashboard/AnalyticsCharts';
 import { Badge, Card, CardBody, CardHeader, DataTable, LoadingState, type TableColumn } from '../components/ui';
 import { useAppState } from '../contexts/appStateStore';
 import { apiClient } from '../services/apiClient';
 import type { ProviderTestLog } from '../types/domain';
+
+interface ModelUsageStat {
+  model_identifier: string;
+  requests: number;
+  failed_requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  estimated_cost_usd: number;
+  avg_latency_ms: number | null;
+}
+
+interface DailyUsageStat {
+  date: string;
+  requests: number;
+  failed: number;
+  tokens: number;
+  estimated_cost_usd: number;
+}
 
 interface LiveAnalyticsOverview {
   conversations_count: number;
@@ -12,12 +32,50 @@ interface LiveAnalyticsOverview {
   average_chat_latency_ms: number | null;
   test_history_count: number;
   error_history_count: number;
+  token_usage?: {
+    total_input_tokens: number;
+    total_output_tokens: number;
+    total_tokens: number;
+    estimated_cost_usd: number;
+    cost_source: 'estimated' | 'unavailable';
+  };
+  model_usage?: ModelUsageStat[];
+  daily_usage?: DailyUsageStat[];
+  failed_requests_recent?: Array<{
+    id: string;
+    model_identifier: string | null;
+    request_type: string;
+    status: string;
+    error_summary: string | null;
+    created_at: string;
+  }>;
+}
+
+interface AdminAnalyticsResponse {
+  total_requests: number;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_tokens: number;
+  total_estimated_cost_usd: number;
+  user_usage: Array<{
+    user_id: string;
+    email: string;
+    requests: number;
+    failed_requests: number;
+    input_tokens: number;
+    output_tokens: number;
+    total_tokens: number;
+    estimated_cost_usd: number;
+  }>;
+  model_usage: ModelUsageStat[];
 }
 
 export function AnalyticsPage() {
-  const { conversations, providers, models, tasks, testLogs, isLiveMode, isLoadingData, accessToken } =
+  const { conversations, providers, models, tasks, testLogs, entitlements, isLiveMode, isLoadingData, accessToken } =
     useAppState();
   const [liveOverview, setLiveOverview] = useState<LiveAnalyticsOverview | null>(null);
+  const [adminAnalytics, setAdminAnalytics] = useState<AdminAnalyticsResponse | null>(null);
+  const isAdmin = entitlements?.user.role === 'admin';
 
   useEffect(() => {
     if (!isLiveMode || !accessToken) return;
@@ -28,10 +86,20 @@ export function AnalyticsPage() {
         if (active) setLiveOverview(res);
       })
       .catch(() => undefined);
+
+    if (isAdmin) {
+      apiClient
+        .get<AdminAnalyticsResponse>('/admin/analytics', accessToken)
+        .then((res) => {
+          if (active) setAdminAnalytics(res);
+        })
+        .catch(() => undefined);
+    }
+
     return () => {
       active = false;
     };
-  }, [isLiveMode, accessToken]);
+  }, [isLiveMode, accessToken, isAdmin]);
 
   if (isLoadingData) {
     return <LoadingState label="Loading analytics..." />;
@@ -91,9 +159,52 @@ export function AnalyticsPage() {
     },
   ];
 
+  const modelColumns: TableColumn<ModelUsageStat>[] = [
+    {
+      key: 'model',
+      header: 'Model Identifier',
+      render: (m) => <code className="font-mono text-xs text-[var(--text-primary)]">{m.model_identifier}</code>,
+    },
+    {
+      key: 'req',
+      header: 'Requests',
+      render: (m) => <span className="tabular-nums">{m.requests} ({m.failed_requests} err)</span>,
+    },
+    {
+      key: 'tokens',
+      header: 'In / Out Tokens',
+      render: (m) => (
+        <span className="tabular-nums font-mono text-xs">
+          {m.input_tokens.toLocaleString()} / {m.output_tokens.toLocaleString()}
+        </span>
+      ),
+    },
+    {
+      key: 'cost',
+      header: 'Est. Cost (USD)',
+      render: (m) => (
+        <span className="tabular-nums font-mono text-xs">
+          ${m.estimated_cost_usd.toFixed(4)}
+        </span>
+      ),
+    },
+    {
+      key: 'lat',
+      header: 'Avg Latency',
+      render: (m) => (
+        <span className="tabular-nums font-mono text-xs">
+          {m.avg_latency_ms !== null ? `${m.avg_latency_ms} ms` : '—'}
+        </span>
+      ),
+    },
+  ];
+
+  const dailySeries = liveOverview?.daily_usage ?? [];
+  const tokenStats = liveOverview?.token_usage;
+
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <Card>
           <CardBody className="space-y-1.5">
             <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
@@ -126,16 +237,33 @@ export function AnalyticsPage() {
         <Card>
           <CardBody className="space-y-1.5">
             <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-              <span>Provider-Reported Messages</span>
-              <Badge variant={liveOverview?.provider_reported_messages ? 'success' : 'default'}>
-                {liveOverview?.provider_reported_messages ? 'Reported' : 'None Yet'}
+              <span>Input / Output Tokens</span>
+              <Badge variant={tokenStats?.total_tokens ? 'success' : 'default'}>
+                {tokenStats?.total_tokens ? 'Reported' : 'None Yet'}
               </Badge>
             </div>
             <div className="tabular-nums text-2xl font-bold text-[var(--text-primary)]">
-              {liveOverview?.provider_reported_messages ?? 0}
+              {(tokenStats?.total_tokens ?? 0).toLocaleString()}
             </div>
             <div className="text-xs text-[var(--text-muted)]">
-              Incremented only when upstream API returns usage metadata
+              {(tokenStats?.total_input_tokens ?? 0).toLocaleString()} in · {(tokenStats?.total_output_tokens ?? 0).toLocaleString()} out
+            </div>
+          </CardBody>
+        </Card>
+
+        <Card>
+          <CardBody className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
+              <span>Estimated API Cost</span>
+              <Coins className="h-4 w-4 text-[var(--accent-neon)]" />
+            </div>
+            <div className="tabular-nums text-2xl font-bold text-[var(--text-primary)]">
+              ${(tokenStats?.estimated_cost_usd ?? 0).toFixed(4)}
+            </div>
+            <div className="text-xs text-[var(--text-muted)]">
+              {tokenStats?.cost_source === 'estimated'
+                ? 'Estimated from reported tokens'
+                : 'Awaiting token usage data'}
             </div>
           </CardBody>
         </Card>
@@ -161,6 +289,31 @@ export function AnalyticsPage() {
           </CardBody>
         </Card>
       </div>
+
+      {dailySeries.length > 0 && (
+        <MiniBarChart
+          title="Daily AI Request Activity (Last 30 Days)"
+          subtitle="Recorded usage_logs daily volume"
+          icon={<BarChart3 className="h-4 w-4" />}
+          labels={dailySeries.map((d) => d.date.slice(5))}
+          values={dailySeries.map((d) => d.requests)}
+        />
+      )}
+
+      {(liveOverview?.model_usage?.length ?? 0) > 0 && (
+        <Card>
+          <CardHeader
+            title="Model-Wise Token, Latency & Cost Report"
+            subtitle="Public pricing estimates apply solely when upstream provider returns token counts"
+            icon={<Cpu className="h-4 w-4" />}
+          />
+          <DataTable
+            columns={modelColumns}
+            data={liveOverview?.model_usage ?? []}
+            rowKey={(r) => r.model_identifier}
+          />
+        </Card>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
@@ -191,7 +344,7 @@ export function AnalyticsPage() {
         </Card>
 
         <Card>
-          <CardHeader title="Model Usage Breakdown" icon={<Cpu className="h-4 w-4" />} />
+          <CardHeader title="Model Conversation Breakdown" icon={<Cpu className="h-4 w-4" />} />
           <CardBody className="space-y-2.5 text-xs">
             {modelBreakdown.map(({ model, convCount }) => (
               <div
@@ -208,6 +361,52 @@ export function AnalyticsPage() {
           </CardBody>
         </Card>
       </div>
+
+      {isAdmin && adminAnalytics && (
+        <Card>
+          <CardHeader
+            title="Admin Platform User-Wise Usage & Token Report"
+            subtitle={`Aggregated across ${adminAnalytics.total_requests} requests · $${adminAnalytics.total_estimated_cost_usd.toFixed(4)} est. cost`}
+            icon={<Users className="h-4 w-4" />}
+          />
+          <DataTable
+            columns={[
+              { key: 'email', header: 'User', render: (u) => <span className="font-medium">{u.email}</span> },
+              { key: 'req', header: 'Requests', render: (u) => <span className="tabular-nums">{u.requests} ({u.failed_requests} err)</span> },
+              { key: 'tok', header: 'Total Tokens', render: (u) => <span className="tabular-nums font-mono text-xs">{u.total_tokens.toLocaleString()}</span> },
+              { key: 'cost', header: 'Est. Cost', render: (u) => <span className="tabular-nums font-mono text-xs">${u.estimated_cost_usd.toFixed(4)}</span> },
+            ]}
+            data={adminAnalytics.user_usage}
+            rowKey={(u) => u.user_id}
+          />
+        </Card>
+      )}
+
+      {(liveOverview?.failed_requests_recent?.length ?? 0) > 0 && (
+        <Card>
+          <CardHeader
+            title="Recent Failed AI Requests"
+            icon={<AlertTriangle className="h-4 w-4 text-rose-400" />}
+          />
+          <CardBody className="space-y-2 text-xs">
+            {(liveOverview?.failed_requests_recent ?? []).map((f) => (
+              <div
+                key={f.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2"
+              >
+                <div>
+                  <span className="font-mono font-semibold text-rose-300">{f.model_identifier ?? 'Unknown'}</span>
+                  <span className="ml-2 text-[var(--text-muted)]">({f.request_type})</span>
+                  <p className="mt-0.5 text-[var(--text-secondary)]">{f.error_summary ?? 'Request failed'}</p>
+                </div>
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  {new Date(f.created_at).toLocaleString()}
+                </span>
+              </div>
+            ))}
+          </CardBody>
+        </Card>
+      )}
 
       <Card>
         <CardHeader

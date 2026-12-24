@@ -281,6 +281,72 @@ def enforce_ai_request_allowed(
     return ent
 
 
+# Public per-1M token reference rates (USD) used ONLY when real tokens are reported by upstream provider.
+_REFERENCE_PRICING_PER_1M: tuple[tuple[str, float, float], ...] = (
+    ("gemini-2.5-pro", 1.25, 10.00),
+    ("gemini-2.5-flash", 0.15, 0.60),
+    ("gemini-2.0-flash", 0.10, 0.40),
+    ("gemini-1.5-pro", 1.25, 5.00),
+    ("gemini-1.5-flash", 0.075, 0.30),
+    ("gpt-4o-mini", 0.15, 0.60),
+    ("gpt-4o", 2.50, 10.00),
+    ("gpt-4.1-mini", 0.40, 1.60),
+    ("gpt-4.1", 2.00, 8.00),
+    ("claude-3-5-haiku", 0.80, 4.00),
+    ("claude-3-5-sonnet", 3.00, 15.00),
+    ("claude-3-7-sonnet", 3.00, 15.00),
+    ("deepseek-chat", 0.27, 1.10),
+    ("deepseek-reasoner", 0.55, 2.19),
+    ("llama-3.3-70b", 0.59, 0.79),
+    ("llama-3.1-8b", 0.05, 0.08),
+)
+
+
+def extract_token_metrics(
+    usage_metadata: dict | None, model_identifier: str | None = None
+) -> tuple[int | None, int | None, int | None, float | None, str]:
+    """Extract provider-reported input/output/total tokens and compute reference estimate only when present."""
+    if not isinstance(usage_metadata, dict):
+        return None, None, None, None, "unavailable"
+
+    tokens_nested = usage_metadata.get("tokens") if isinstance(usage_metadata.get("tokens"), dict) else {}
+    in_tok = next(
+        (
+            usage_metadata.get(k)
+            for k in ("input_tokens", "prompt_tokens", "promptTokenCount")
+            if isinstance(usage_metadata.get(k), int)
+        ),
+        tokens_nested.get("input_tokens") if isinstance(tokens_nested.get("input_tokens"), int) else None,
+    )
+    out_tok = next(
+        (
+            usage_metadata.get(k)
+            for k in ("output_tokens", "completion_tokens", "candidatesTokenCount")
+            if isinstance(usage_metadata.get(k), int)
+        ),
+        tokens_nested.get("output_tokens") if isinstance(tokens_nested.get("output_tokens"), int) else None,
+    )
+    tot_tok = next(
+        (
+            usage_metadata.get(k)
+            for k in ("total_tokens", "totalTokenCount", "total")
+            if isinstance(usage_metadata.get(k), int)
+        ),
+        None,
+    )
+    if tot_tok is None and in_tok is not None and out_tok is not None:
+        tot_tok = in_tok + out_tok
+
+    if in_tok is not None and out_tok is not None and model_identifier:
+        lowered = model_identifier.lower()
+        for prefix, in_rate, out_rate in _REFERENCE_PRICING_PER_1M:
+            if prefix in lowered:
+                est = round((in_tok * in_rate + out_tok * out_rate) / 1_000_000, 6)
+                return in_tok, out_tok, tot_tok, est, "estimated"
+
+    return in_tok, out_tok, tot_tok, None, "unavailable"
+
+
 def record_usage_log(
     db: Session,
     *,
@@ -291,6 +357,10 @@ def record_usage_log(
     status: str,
     latency_ms: int | None = None,
     tokens_reported: int | None = None,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+    estimated_cost_usd: float | None = None,
+    cost_source: str = "unavailable",
 ) -> UsageLog:
     row = UsageLog(
         user_id=user_id,
@@ -300,6 +370,10 @@ def record_usage_log(
         status=status,
         latency_ms=latency_ms,
         tokens_reported=tokens_reported,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        estimated_cost_usd=estimated_cost_usd,
+        cost_source=cost_source,
     )
     db.add(row)
     db.commit()

@@ -1,7 +1,8 @@
 """Base contracts, dataclasses, URL validation, and error normalization for AI providers."""
 
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 import httpx
@@ -108,6 +109,23 @@ def classify_exception(exc: Exception) -> tuple[str, str]:
     if isinstance(exc, httpx.RequestError):
         return "network_error", f"Network error connecting to AI provider: {redact_secrets(str(exc))[:160]}"
     return "provider_unavailable", redact_secrets(str(exc))[:200]
+
+
+async def call_with_transient_retry(
+    operation: Callable[[], Awaitable[ChatCompletionResult]],
+    *,
+    max_retries: int = 1,
+) -> ChatCompletionResult:
+    """Retry transient provider 5xx/network errors once without retrying auth or quota errors."""
+    attempt = 0
+    while True:
+        result = await operation()
+        if result.success or attempt >= max_retries:
+            return result
+        if result.error_category not in {"provider_unavailable", "network_error"}:
+            return result
+        attempt += 1
+        await asyncio.sleep(0.25 * attempt)
 
 
 class BaseAIProviderAdapter(ABC):

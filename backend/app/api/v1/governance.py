@@ -1,6 +1,6 @@
 """API v1 routes for settings, privacy, security, analytics, and Excel Center."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
 import httpx
 from pydantic import BaseModel, Field
@@ -28,6 +28,8 @@ from app.models.entities import (
     Profile,
     ProviderTestLog,
     TaskItem,
+    UploadedFile,
+    UsageLog,
 )
 from app.schemas.ai import CredentialOut, ModelOut, ProviderOut, ProviderTestLogOut
 from app.schemas.chat import ConversationOut
@@ -662,6 +664,7 @@ def request_account_deletion(
         NotificationItem,
         PermissionRecord,
         ProviderTestLog,
+        UploadedFile,
         AppSetting,
     ]:
         db.query(model_cls).filter(model_cls.user_id == user.user_id).delete()
@@ -718,8 +721,16 @@ def analytics_overview(
     user: AuthenticatedUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    now = datetime.now(timezone.utc)
     conversations_count = db.query(Conversation).filter(Conversation.user_id == user.user_id).count()
     messages = db.query(ChatMessage).filter(ChatMessage.user_id == user.user_id).all()
+    usage_rows = (
+        db.query(UsageLog)
+        .filter(UsageLog.user_id == user.user_id)
+        .order_by(UsageLog.created_at.desc())
+        .limit(1000)
+        .all()
+    )
     latencies = [m.latency_ms for m in messages if m.latency_ms is not None]
     avg_latency = round(sum(latencies) / len(latencies)) if latencies else None
 
@@ -733,6 +744,75 @@ def analytics_overview(
         for p in providers
     ]
 
+    model_buckets: dict[str, dict] = {}
+    daily_buckets: dict[str, dict] = {}
+    total_in = 0
+    total_out = 0
+    total_tok = 0
+    total_cost = 0.0
+    any_estimated = False
+    failed_recent = []
+
+    for u in usage_rows:
+        in_t = u.input_tokens or 0
+        out_t = u.output_tokens or 0
+        t_tok = u.tokens_reported if u.tokens_reported is not None else (in_t + out_t)
+        c_val = float(u.estimated_cost_usd or 0.0)
+        if u.cost_source == "estimated":
+            any_estimated = True
+        total_in += in_t
+        total_out += out_t
+        total_tok += t_tok
+        total_cost += c_val
+
+        mod_id = u.model_identifier or "unspecified"
+        m_entry = model_buckets.setdefault(
+            mod_id,
+            {
+                "model_identifier": mod_id,
+                "requests": 0,
+                "failed_requests": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "total_tokens": 0,
+                "estimated_cost_usd": 0.0,
+                "latencies": [],
+            },
+        )
+        m_entry["requests"] += 1
+        if u.status != "success":
+            m_entry["failed_requests"] += 1
+            if len(failed_recent) < 15:
+                failed_recent.append(
+                    {
+                        "id": u.id,
+                        "model_identifier": u.model_identifier,
+                        "request_type": u.request_type,
+                        "status": u.status,
+                        "error_summary": u.error_summary,
+                        "created_at": u.created_at,
+                    }
+                )
+        m_entry["input_tokens"] += in_t
+        m_entry["output_tokens"] += out_t
+        m_entry["total_tokens"] += t_tok
+        m_entry["estimated_cost_usd"] = round(m_entry["estimated_cost_usd"] + c_val, 6)
+        if u.latency_ms is not None:
+            m_entry["latencies"].append(u.latency_ms)
+
+        u_dt = u.created_at if u.created_at.tzinfo is not None else u.created_at.replace(tzinfo=timezone.utc)
+        if u_dt >= now - timedelta(days=30):
+            day_key = u_dt.strftime("%Y-%m-%d")
+            d_entry = daily_buckets.setdefault(
+                day_key,
+                {"date": day_key, "requests": 0, "failed": 0, "tokens": 0, "estimated_cost_usd": 0.0},
+            )
+            d_entry["requests"] += 1
+            if u.status != "success":
+                d_entry["failed"] += 1
+            d_entry["tokens"] += t_tok
+            d_entry["estimated_cost_usd"] = round(d_entry["estimated_cost_usd"] + c_val, 6)
+
     test_logs = (
         db.query(ProviderTestLog)
         .filter(ProviderTestLog.user_id == user.user_id)
@@ -742,7 +822,7 @@ def analytics_overview(
     )
 
     return {
-        "usage_honesty_note": "Counts and latencies reflect actual recorded database rows. Token usage is reported only when returned by a provider.",
+        "usage_honesty_note": "Counts and latencies reflect actual recorded database rows. Token usage is recorded only when returned by an AI provider; cost estimates apply public reference rates solely to reported token counts.",
         "conversations_count": conversations_count,
         "messages_count": len(messages),
         "provider_reported_messages": sum(1 for m in messages if m.usage_source == "provider_reported"),
@@ -750,6 +830,28 @@ def analytics_overview(
         "provider_usage": provider_usage,
         "test_history_count": len(test_logs),
         "error_history_count": sum(1 for t in test_logs if t.status == "failed"),
+        "token_usage": {
+            "total_input_tokens": total_in,
+            "total_output_tokens": total_out,
+            "total_tokens": total_tok,
+            "estimated_cost_usd": round(total_cost, 6),
+            "cost_source": "estimated" if any_estimated else "unavailable",
+        },
+        "model_usage": [
+            {
+                "model_identifier": m["model_identifier"],
+                "requests": m["requests"],
+                "failed_requests": m["failed_requests"],
+                "input_tokens": m["input_tokens"],
+                "output_tokens": m["output_tokens"],
+                "total_tokens": m["total_tokens"],
+                "estimated_cost_usd": m["estimated_cost_usd"],
+                "avg_latency_ms": round(sum(m["latencies"]) / len(m["latencies"])) if m["latencies"] else None,
+            }
+            for m in sorted(model_buckets.values(), key=lambda x: x["requests"], reverse=True)
+        ],
+        "daily_usage": sorted(daily_buckets.values(), key=lambda x: x["date"]),
+        "failed_requests_recent": failed_recent,
     }
 
 

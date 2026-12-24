@@ -645,3 +645,103 @@ def revoke_device(
         request=request,
     )
     return {"id": device.id, "status": device.status}
+
+
+@router.post("/devices/register", status_code=status.HTTP_201_CREATED)
+def register_mobile_device(
+    body: dict,
+    request: Request,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Register or update a Flutter mobile client slot for future synchronization (device control remains local on mobile)."""
+    device_name = str(body.get("device_name") or "Mobile Device").strip()[:160]
+    device_type = str(body.get("device_type") or "mobile").strip()[:48]
+    platform = str(body.get("platform") or "android").strip()[:64]
+    app_version = str(body.get("app_version") or "1.0.0").strip()[:32]
+    row = DeviceRecord(
+        user_id=user.user_id,
+        device_name=device_name,
+        device_type=device_type,
+        platform=platform,
+        status="authorized",
+        app_version=app_version,
+        last_sync_at=datetime.now(timezone.utc),
+        device_settings={"syncNotifications": True, "allowRemoteTasks": False},
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    record_audit_log(
+        db,
+        user_id=user.user_id,
+        action="DEVICE_REGISTERED",
+        resource_type="devices",
+        resource_id=row.id,
+        metadata={"platform": platform, "app_version": app_version},
+        request=request,
+    )
+    return {
+        "id": row.id,
+        "device_name": row.device_name,
+        "device_type": row.device_type,
+        "platform": row.platform,
+        "status": row.status,
+        "app_version": row.app_version,
+        "last_sync_at": row.last_sync_at,
+    }
+
+
+@router.post("/devices/{device_id}/sync")
+def sync_mobile_device(
+    device_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return synchronized user entitlements, enabled models, and app controls for Flutter mobile."""
+    device = (
+        db.query(DeviceRecord)
+        .filter(DeviceRecord.id == device_id, DeviceRecord.user_id == user.user_id)
+        .first()
+    )
+    if device is None:
+        raise NotFoundError("Device record not found.")
+    if device.status == "revoked":
+        raise ForbiddenError("Device authorization has been revoked.")
+    device.last_sync_at = datetime.now(timezone.utc)
+    db.commit()
+
+    ent = resolve_effective_entitlements(db, user_id=user.user_id, email=user.email)
+    settings_row = db.query(AppSetting).filter(AppSetting.user_id == user.user_id).first()
+    enabled_models = (
+        db.query(AIModel)
+        .join(AIProvider, AIModel.provider_id == AIProvider.id)
+        .filter(
+            AIModel.is_enabled.is_(True),
+            AIProvider.is_enabled.is_(True),
+            or_(AIModel.user_id == user.user_id, AIProvider.is_global_admin_managed.is_(True)),
+        )
+        .all()
+    )
+    allowed_models = [
+        {
+            "id": m.id,
+            "provider_id": m.provider_id,
+            "model_identifier": m.model_identifier,
+            "display_name": m.display_name,
+            "capabilities": m.capabilities,
+        }
+        for m in enabled_models
+        if ent.plan.slug in (m.allowed_plan_slugs or ["free", "pro", "premium"])
+    ]
+    return {
+        "device_id": device.id,
+        "synced_at": device.last_sync_at,
+        "local_execution_only_note": "Device control execution remains inside the Flutter mobile client; server syncs entitlements & AI config only.",
+        "plan_slug": ent.plan.slug,
+        "subscription_status": ent.subscription.status,
+        "effective_features": ent.effective_features,
+        "default_provider_id": settings_row.default_provider_id if settings_row else None,
+        "default_model_id": settings_row.default_model_id if settings_row else None,
+        "allowed_models": allowed_models,
+    }

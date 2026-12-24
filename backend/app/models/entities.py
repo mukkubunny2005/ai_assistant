@@ -277,6 +277,10 @@ class UsageLog(Base):
     status: Mapped[str] = mapped_column(String(24), default="success")
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tokens_reported: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    estimated_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cost_source: Mapped[str] = mapped_column(String(24), default="unavailable")
     error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -393,6 +397,7 @@ class ChatMessage(Base):
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     usage_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     usage_source: Mapped[str] = mapped_column(String(32), default="unavailable")
+    attachment_ids: Mapped[list] = mapped_column(JSON, default=list)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -456,8 +461,45 @@ class DeviceRecord(Base):
     status: Mapped[str] = mapped_column(String(24), default="pending")
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     device_settings: Mapped[dict] = mapped_column(JSON, default=dict)
+    app_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    device_token_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class UploadedFile(Base):
+    __tablename__ = "uploaded_files"
+
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), index=True, nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_ext: Mapped[str] = mapped_column(String(24), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    extracted_text: Mapped[str] = mapped_column(Text, default="")
+    summary_preview: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    image_b64: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retention_days: Mapped[int] = mapped_column(Integer, default=30)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class FileAnalysis(Base):
+    __tablename__ = "file_analyses"
+
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), index=True, nullable=False)
+    file_id: Mapped[str] = mapped_column(GUID(), ForeignKey("uploaded_files.id", ondelete="CASCADE"), index=True, nullable=False)
+    provider_id: Mapped[str | None] = mapped_column(GUID(), nullable=True)
+    model_identifier: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    response: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(24), default="completed")
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    usage_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class PermissionRecord(Base):
