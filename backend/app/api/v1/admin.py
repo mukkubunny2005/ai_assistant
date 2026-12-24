@@ -864,6 +864,40 @@ async def admin_discover_global_provider_models(
     }
 
 
+@router.post("/models/{model_id}/test")
+async def admin_test_global_model(
+    model_id: str,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Run a live model test using the enabled API key mapped to this global model."""
+    model = db.get(AIModel, model_id)
+    if model is None:
+        raise NotFoundError("Global AI model not found.")
+    provider = db.get(AIProvider, model.provider_id)
+    if provider is None or not provider.is_global_admin_managed or provider.user_id != admin.user_id:
+        raise NotFoundError("Global AI model not found.")
+    if not model.is_enabled or not provider.is_enabled:
+        raise AppError("MODEL_DISABLED", "Enable the provider and model before testing.", status_code=409)
+    log = await run_provider_connection_test(
+        db,
+        user_id=admin.user_id,
+        provider_id=provider.id,
+        model_identifier=model.model_identifier,
+        model_id=model.id,
+    )
+    return {
+        "id": log.id,
+        "model_id": model.id,
+        "model_identifier": model.model_identifier,
+        "status": log.status,
+        "summary": log.error_summary or log.response_preview or "Model test completed.",
+        "error_category": log.error_category,
+        "latency_ms": log.latency_ms,
+        "created_at": log.created_at,
+    }
+
+
 @router.get("/analytics")
 def admin_usage_analytics(db: Session = Depends(get_db)):
     """Return user-wise, model-wise, and daily usage/token/cost analytics without private chat content."""
