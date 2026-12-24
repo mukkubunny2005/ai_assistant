@@ -138,6 +138,7 @@ export function AppStateProvider({ children, initialSession }: AppStateProviderP
           is_global_admin_managed: boolean;
           model_identifier: string;
           display_name: string;
+          allowed_plan_slugs: string[];
           source: 'discovered' | 'manual';
           capabilities: AIModel['capabilities'];
           context_window: number;
@@ -377,6 +378,7 @@ export function AppStateProvider({ children, initialSession }: AppStateProviderP
           isGlobalAdminManaged: m.is_global_admin_managed,
           modelIdentifier: m.model_identifier,
           displayName: m.display_name,
+          allowedPlanSlugs: m.allowed_plan_slugs ?? ['free', 'pro', 'premium'],
           source: m.source,
           capabilities: m.capabilities,
           contextWindow: m.context_window,
