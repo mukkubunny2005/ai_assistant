@@ -77,6 +77,7 @@ class PlanUpdateRequest(BaseModel):
     name: str | None = None
     description: str | None = None
     price_cents: int | None = Field(default=None, ge=0)
+    currency: str | None = Field(default=None, min_length=3, max_length=8)
     billing_period: str | None = None
     daily_ai_requests_limit: int | None = Field(default=None, ge=0)
     monthly_ai_requests_limit: int | None = Field(default=None, ge=0)
