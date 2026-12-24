@@ -9,7 +9,7 @@ from app.integrations.base import (
 
 class _AdminProviderAdapter:
     async def test_connection(self, api_key: str, model_identifier: str | None = None) -> ProviderTestResult:
-        assert api_key == "AIza-admin-global-key-1234"
+        assert api_key in {"AIza-admin-global-key-1234", "AIza-admin-global-key-5678"}
         return ProviderTestResult(
             success=True,
             latency_ms=25,
@@ -90,3 +90,42 @@ def test_admin_global_provider_key_discovery_and_model_test(
     )
     assert model_test.status_code == 200
     assert model_test.json()["status"] == "success"
+
+    rotated = client.patch(
+        f"/api/v1/admin/providers/{provider_id}/credentials/{credential['id']}",
+        headers=auth_headers_admin,
+        json={"api_key": "AIza-admin-global-key-5678"},
+    )
+    assert rotated.status_code == 200
+    assert rotated.json()["key_last4"] == "5678"
+
+    # Rotating a key revokes its old model mappings until discovery re-validates it.
+    blocked_until_rediscovery = client.post(
+        f"/api/v1/admin/models/{model['id']}/test",
+        headers=auth_headers_admin,
+    )
+    assert blocked_until_rediscovery.status_code == 409
+
+    rediscovered = client.post(
+        f"/api/v1/admin/providers/{provider_id}/models/discover?credential_id={credential['id']}",
+        headers=auth_headers_admin,
+    )
+    assert rediscovered.status_code == 200
+
+    disabled = client.patch(
+        f"/api/v1/admin/providers/{provider_id}/credentials/{credential['id']}",
+        headers=auth_headers_admin,
+        json={"is_enabled": False},
+    )
+    assert disabled.status_code == 200
+    blocked_disabled = client.post(
+        f"/api/v1/admin/models/{model['id']}/test",
+        headers=auth_headers_admin,
+    )
+    assert blocked_disabled.status_code == 409
+
+    deleted = client.delete(
+        f"/api/v1/admin/providers/{provider_id}/credentials/{credential['id']}",
+        headers=auth_headers_admin,
+    )
+    assert deleted.status_code == 204
