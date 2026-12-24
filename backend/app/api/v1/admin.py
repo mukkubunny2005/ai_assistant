@@ -1,0 +1,826 @@
+"""Admin-only API routes for Dashboard, User Management, Plans, Providers, and App Controls."""
+
+from datetime import datetime, timedelta, timezone
+import time
+from fastapi import APIRouter, Depends, Query, Request, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+from app.core.errors import AppError, NotFoundError
+from app.core.rate_limit import enforce_rate_limit
+from app.core.security import AuthenticatedUser, invalidate_user_cache, require_admin
+from app.db.session import get_db, seed_platform_defaults
+from app.models.entities import (
+    AIModel,
+    AIProvider,
+    AdminAuditLog,
+    GlobalAppControl,
+    NotificationItem,
+    PaymentRecord,
+    Profile,
+    ProviderTestLog,
+    SubscriptionPlan,
+    UsageLog,
+    UserSubscription,
+)
+from app.services.admin_command_service import build_command_center_telemetry
+from app.services.provider_service import create_provider, upsert_credential
+from app.services.subscription_service import (
+    activate_paid_subscription,
+    get_plan_by_slug,
+    record_admin_audit,
+    resolve_effective_entitlements,
+)
+
+router = APIRouter(
+    prefix="/admin",
+    tags=["admin"],
+    dependencies=[Depends(enforce_rate_limit), Depends(require_admin)],
+)
+
+
+class SuspendUserRequest(BaseModel):
+    reason: str = Field(default="Suspended by administrator", max_length=400)
+
+
+class AdminAssignSubscriptionRequest(BaseModel):
+    plan_slug: str = Field(min_length=1, max_length=48)
+    extend_days: int | None = Field(default=None, ge=1, le=3650)
+    notes: str | None = Field(default=None, max_length=400)
+
+
+class PlanCreateRequest(BaseModel):
+    slug: str = Field(min_length=2, max_length=48)
+    name: str = Field(min_length=1, max_length=80)
+    description: str = ""
+    price_cents: int = Field(default=0, ge=0)
+    currency: str = Field(default="USD", max_length=8)
+    billing_period: str = Field(default="monthly")
+    daily_ai_requests_limit: int = Field(default=50, ge=0)
+    monthly_ai_requests_limit: int = Field(default=1000, ge=0)
+    max_memories: int = Field(default=50, ge=0)
+    feature_permissions: dict = Field(default_factory=dict)
+    is_active: bool = True
+
+
+class PlanUpdateRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    price_cents: int | None = Field(default=None, ge=0)
+    billing_period: str | None = None
+    daily_ai_requests_limit: int | None = Field(default=None, ge=0)
+    monthly_ai_requests_limit: int | None = Field(default=None, ge=0)
+    max_memories: int | None = Field(default=None, ge=0)
+    feature_permissions: dict | None = None
+    is_active: bool | None = None
+
+
+class AdminGlobalProviderCreate(BaseModel):
+    provider_type: str
+    display_name: str = Field(min_length=1, max_length=120)
+    base_url: str | None = None
+    api_key: str | None = Field(default=None, min_length=8, max_length=512)
+    allowed_plan_slugs: list[str] = Field(default_factory=lambda: ["free", "pro", "premium"])
+
+
+class AdminModelAccessUpdate(BaseModel):
+    is_enabled: bool | None = None
+    is_default: bool | None = None
+    allowed_plan_slugs: list[str] | None = None
+
+
+class AppControlsUpdateRequest(BaseModel):
+    maintenance_mode: bool | None = None
+    maintenance_message: str | None = None
+    emergency_ai_stop: bool | None = None
+    min_supported_app_version: str | None = None
+    trial_duration_days: int | None = Field(default=None, ge=0, le=90)
+    announcement_title: str | None = None
+    announcement_body: str | None = None
+    announcement_active: bool | None = None
+    enabled_features: dict | None = None
+    provider_availability: dict | None = None
+
+
+_ADMIN_START_MONO = time.monotonic()
+
+
+class AdminBroadcastNotificationRequest(BaseModel):
+    title: str = Field(min_length=2, max_length=160)
+    message: str = Field(min_length=2, max_length=1000)
+    severity: str = Field(default="info", pattern="^(info|warning|error|success)$")
+
+
+@router.get("/command-center")
+def get_admin_command_center(
+    range: str = Query(default="30d"),
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    return build_command_center_telemetry(
+        db,
+        admin_user_id=admin.user_id,
+        range_key=range,
+        uptime_seconds=time.monotonic() - _ADMIN_START_MONO,
+    )
+
+
+@router.post("/notifications/broadcast", status_code=status.HTTP_201_CREATED)
+def broadcast_system_notification(
+    body: AdminBroadcastNotificationRequest,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    profiles = db.query(Profile).filter(Profile.account_status == "active").all()
+    for prof in profiles:
+        db.add(
+            NotificationItem(
+                user_id=prof.id,
+                category="system",
+                severity=body.severity,
+                title=body.title.strip(),
+                message=body.message.strip(),
+            )
+        )
+    db.commit()
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="SYSTEM_NOTIFICATION_BROADCAST",
+        target_type="notifications",
+        details={"recipients": len(profiles), "severity": body.severity},
+        ip_address=request.client.host if request.client else None,
+    )
+    return {"sent_count": len(profiles), "title": body.title.strip()}
+
+
+@router.get("/dashboard")
+def get_admin_dashboard(db: Session = Depends(get_db)):
+    seed_platform_defaults(db)
+    now = datetime.now(timezone.utc)
+    profiles = db.query(Profile).all()
+    plans = {p.id: p for p in db.query(SubscriptionPlan).all()}
+    subscriptions = db.query(UserSubscription).order_by(UserSubscription.created_at.desc()).all()
+    latest_sub: dict[str, UserSubscription] = {}
+    for s in subscriptions:
+        if s.user_id not in latest_sub:
+            latest_sub[s.user_id] = s
+
+    total_users = len(profiles)
+    active_users = sum(1 for p in profiles if p.account_status == "active")
+    suspended_users = sum(1 for p in profiles if p.account_status == "suspended")
+
+    free_users = 0
+    trial_users = 0
+    paid_users = 0
+    expired_users = 0
+
+    for p in profiles:
+        sub = latest_sub.get(p.id)
+        if sub is None:
+            ent = resolve_effective_entitlements(db, user_id=p.id, email=p.email)
+            is_trial = ent.is_trial
+            plan_slug = ent.plan.slug
+            sub_status = ent.subscription.status
+            is_downgraded = ent.is_downgraded_to_free
+        else:
+            exp_dt = sub.expires_at
+            if exp_dt is not None and exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+            if sub.status in {"trial", "active"} and exp_dt is not None and exp_dt <= now:
+                ent = resolve_effective_entitlements(db, user_id=p.id, email=p.email)
+                is_trial = ent.is_trial
+                plan_slug = ent.plan.slug
+                sub_status = ent.subscription.status
+                is_downgraded = ent.is_downgraded_to_free
+            else:
+                plan_obj = plans.get(sub.plan_id)
+                plan_slug = plan_obj.slug if plan_obj else "free"
+                sub_status = sub.status
+                is_trial = sub.status == "trial" and (exp_dt is None or exp_dt > now)
+                is_downgraded = sub.status == "expired" or sub.auto_downgraded_at is not None
+
+        if is_trial:
+            trial_users += 1
+        elif plan_slug in {"pro", "premium"} and sub_status == "active":
+            paid_users += 1
+        else:
+            free_users += 1
+        if is_downgraded:
+            expired_users += 1
+
+    paid_payments = db.query(PaymentRecord).filter(PaymentRecord.status == "paid").all()
+    total_revenue_cents = sum(p.amount_cents for p in paid_payments)
+    total_payments = db.query(PaymentRecord).count()
+
+    total_ai_requests = db.query(UsageLog).count()
+    failed_ai_requests = db.query(UsageLog).filter(UsageLog.status == "failed").count()
+
+    providers = db.query(AIProvider).all()
+    recent_audits = (
+        db.query(AdminAuditLog).order_by(AdminAuditLog.created_at.desc()).limit(10).all()
+    )
+
+    return {
+        "users": {
+            "total_registered": total_users,
+            "active": active_users,
+            "suspended": suspended_users,
+            "free": free_users,
+            "trial": trial_users,
+            "paid": paid_users,
+            "expired_or_downgraded": expired_users,
+        },
+        "revenue": {
+            "total_revenue_cents": total_revenue_cents,
+            "paid_transactions": len(paid_payments),
+            "total_transactions": total_payments,
+        },
+        "ai_usage": {
+            "total_requests": total_ai_requests,
+            "failed_requests": failed_ai_requests,
+        },
+        "provider_health": [
+            {
+                "id": pr.id,
+                "display_name": pr.display_name,
+                "provider_type": pr.provider_type,
+                "is_enabled": pr.is_enabled,
+                "is_global_admin_managed": pr.is_global_admin_managed,
+                "connection_status": pr.connection_status,
+                "last_tested_at": pr.last_tested_at,
+                "last_error_summary": pr.last_error_summary,
+            }
+            for pr in providers
+        ],
+        "recent_activities": [
+            {
+                "id": a.id,
+                "admin_user_id": a.admin_user_id,
+                "action": a.action,
+                "target_type": a.target_type,
+                "target_id": a.target_id,
+                "details": a.details,
+                "created_at": a.created_at,
+            }
+            for a in recent_audits
+        ],
+    }
+
+
+@router.get("/users")
+def list_users(
+    q: str = "",
+    status_filter: str = "all",
+    plan_filter: str = "all",
+    sort_by: str = "created_at",
+    page: int = 1,
+    page_size: int = 20,
+    db: Session = Depends(get_db),
+):
+    """Search, filter, sort, and paginate users without exposing private conversations or memories."""
+    query = db.query(Profile)
+    if q.strip():
+        needle = f"%{q.strip().lower()}%"
+        query = query.filter(
+            func.lower(Profile.email).like(needle) | func.lower(Profile.full_name).like(needle)
+        )
+    if status_filter in {"active", "suspended"}:
+        query = query.filter(Profile.account_status == status_filter)
+
+    if sort_by == "email":
+        query = query.order_by(Profile.email.asc())
+    else:
+        query = query.order_by(Profile.created_at.desc())
+
+    all_rows = query.all()
+    enriched = []
+    for p in all_rows:
+        ent = resolve_effective_entitlements(db, user_id=p.id, email=p.email)
+        if plan_filter != "all" and ent.plan.slug != plan_filter:
+            continue
+        enriched.append(
+            {
+                "id": p.id,
+                "email": p.email,
+                "full_name": p.full_name,
+                "role": p.role,
+                "account_status": p.account_status,
+                "created_at": p.created_at,
+                "last_active_at": p.last_active_at,
+                "plan_slug": ent.plan.slug,
+                "plan_name": ent.plan.name,
+                "subscription_status": ent.subscription.status,
+                "expires_at": ent.subscription.expires_at,
+                "daily_ai_used": ent.daily_ai_used,
+                "monthly_ai_used": ent.monthly_ai_used,
+            }
+        )
+
+    total = len(enriched)
+    start = max(0, (page - 1) * page_size)
+    end = start + page_size
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "privacy_protected": True,
+        "items": enriched[start:end],
+    }
+
+
+@router.get("/users/{user_id}")
+def get_user_detail(user_id: str, db: Session = Depends(get_db)):
+    """Return user profile, subscription, and usage summary while excluding private chats/memories."""
+    profile = db.get(Profile, user_id)
+    if profile is None:
+        raise NotFoundError("User not found.")
+    ent = resolve_effective_entitlements(db, user_id=profile.id, email=profile.email)
+    usage_rows = (
+        db.query(UsageLog)
+        .filter(UsageLog.user_id == profile.id)
+        .order_by(UsageLog.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    return {
+        "profile": {
+            "id": profile.id,
+            "email": profile.email,
+            "full_name": profile.full_name,
+            "role": profile.role,
+            "account_status": profile.account_status,
+            "suspended_reason": profile.suspended_reason,
+            "created_at": profile.created_at,
+            "last_active_at": profile.last_active_at,
+        },
+        "subscription": {
+            "plan_slug": ent.plan.slug,
+            "plan_name": ent.plan.name,
+            "status": ent.subscription.status,
+            "expires_at": ent.subscription.expires_at,
+            "is_downgraded_to_free": ent.is_downgraded_to_free,
+        },
+        "usage": {
+            "daily_ai_used": ent.daily_ai_used,
+            "monthly_ai_used": ent.monthly_ai_used,
+            "recent_usage_logs": [
+                {
+                    "id": u.id,
+                    "model_identifier": u.model_identifier,
+                    "status": u.status,
+                    "latency_ms": u.latency_ms,
+                    "created_at": u.created_at,
+                }
+                for u in usage_rows
+            ],
+        },
+        "private_conversations_and_memories_redacted": True,
+    }
+
+
+@router.post("/users/{user_id}/suspend")
+def suspend_user(
+    user_id: str,
+    body: SuspendUserRequest,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    profile = db.get(Profile, user_id)
+    if profile is None:
+        raise NotFoundError("User not found.")
+    if profile.id == admin.user_id:
+        raise AppError("CANNOT_SUSPEND_SELF", "Administrators cannot suspend their own account.", status_code=422)
+    profile.account_status = "suspended"
+    profile.suspended_reason = body.reason
+    db.commit()
+    invalidate_user_cache(profile.id)
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="USER_SUSPENDED",
+        target_type="user",
+        target_id=user_id,
+        details={"reason": body.reason},
+        ip_address=request.client.host if request.client else None,
+    )
+    return {"id": profile.id, "account_status": profile.account_status}
+
+
+@router.post("/users/{user_id}/reactivate")
+def reactivate_user(
+    user_id: str,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    profile = db.get(Profile, user_id)
+    if profile is None:
+        raise NotFoundError("User not found.")
+    profile.account_status = "active"
+    profile.suspended_reason = None
+    db.commit()
+    invalidate_user_cache(profile.id)
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="USER_REACTIVATED",
+        target_type="user",
+        target_id=user_id,
+        ip_address=request.client.host if request.client else None,
+    )
+    return {"id": profile.id, "account_status": profile.account_status}
+
+
+@router.post("/users/{user_id}/subscription")
+def admin_assign_or_extend_subscription(
+    user_id: str,
+    body: AdminAssignSubscriptionRequest,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    profile = db.get(Profile, user_id)
+    if profile is None:
+        raise NotFoundError("User not found.")
+    plan = get_plan_by_slug(db, body.plan_slug)
+
+    if body.extend_days and body.plan_slug == "extend":
+        current = (
+            db.query(UserSubscription)
+            .filter(UserSubscription.user_id == user_id, UserSubscription.status.in_(["trial", "active"]))
+            .order_by(UserSubscription.created_at.desc())
+            .first()
+        )
+        if current:
+            base = current.expires_at or datetime.now(timezone.utc)
+            if base.tzinfo is None:
+                base = base.replace(tzinfo=timezone.utc)
+            current.expires_at = base + timedelta(days=body.extend_days)
+            db.commit()
+            return {"status": "extended", "expires_at": current.expires_at}
+
+    sub, _payment = activate_paid_subscription(
+        db,
+        user_id=user_id,
+        plan=plan,
+        external_payment_id=f"admin-{admin.user_id}-{user_id}-{int(datetime.now(timezone.utc).timestamp())}",
+        provider="admin_grant",
+        assigned_by_admin=True,
+        notes=body.notes or "Assigned by administrator.",
+    )
+    if body.extend_days:
+        sub.expires_at = datetime.now(timezone.utc) + timedelta(days=body.extend_days)
+        db.commit()
+        db.refresh(sub)
+
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="USER_SUBSCRIPTION_ASSIGNED",
+        target_type="user",
+        target_id=user_id,
+        details={"plan_slug": plan.slug, "extend_days": body.extend_days},
+        ip_address=request.client.host if request.client else None,
+    )
+    return {"subscription_id": sub.id, "plan_slug": plan.slug, "status": sub.status, "expires_at": sub.expires_at}
+
+
+# --- Plans & Payments ---
+@router.get("/plans")
+def admin_list_plans(db: Session = Depends(get_db)):
+    seed_platform_defaults(db)
+    plans = db.query(SubscriptionPlan).order_by(SubscriptionPlan.sort_order.asc()).all()
+    return [
+        {
+            "id": p.id,
+            "slug": p.slug,
+            "name": p.name,
+            "description": p.description,
+            "price_cents": p.price_cents,
+            "currency": p.currency,
+            "billing_period": p.billing_period,
+            "daily_ai_requests_limit": p.daily_ai_requests_limit,
+            "monthly_ai_requests_limit": p.monthly_ai_requests_limit,
+            "max_memories": p.max_memories,
+            "feature_permissions": p.feature_permissions,
+            "is_active": p.is_active,
+        }
+        for p in plans
+    ]
+
+
+@router.post("/plans", status_code=status.HTTP_201_CREATED)
+def admin_create_plan(
+    body: PlanCreateRequest,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    plan = SubscriptionPlan(
+        slug=body.slug.strip().lower(),
+        name=body.name.strip(),
+        description=body.description.strip(),
+        price_cents=body.price_cents,
+        currency=body.currency,
+        billing_period=body.billing_period,
+        daily_ai_requests_limit=body.daily_ai_requests_limit,
+        monthly_ai_requests_limit=body.monthly_ai_requests_limit,
+        max_memories=body.max_memories,
+        feature_permissions=body.feature_permissions,
+        is_active=body.is_active,
+    )
+    db.add(plan)
+    db.commit()
+    db.refresh(plan)
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="SUBSCRIPTION_PLAN_CREATED",
+        target_type="subscription_plans",
+        target_id=plan.id,
+        details={"slug": plan.slug},
+        ip_address=request.client.host if request.client else None,
+    )
+    return {"id": plan.id, "slug": plan.slug, "name": plan.name}
+
+
+@router.patch("/plans/{plan_id}")
+def admin_update_plan(
+    plan_id: str,
+    body: PlanUpdateRequest,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    plan = db.get(SubscriptionPlan, plan_id)
+    if plan is None:
+        raise NotFoundError("Subscription plan not found.")
+    for field, value in body.model_dump(exclude_unset=True).items():
+        if plan.slug == "free" and field == "is_active" and value is False:
+            raise AppError("FREE_PLAN_REQUIRED", "Free Plan must remain available.", status_code=422)
+        setattr(plan, field, value)
+    db.commit()
+    db.refresh(plan)
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="SUBSCRIPTION_PLAN_UPDATED",
+        target_type="subscription_plans",
+        target_id=plan.id,
+        details=body.model_dump(exclude_unset=True),
+        ip_address=request.client.host if request.client else None,
+    )
+    return {"id": plan.id, "slug": plan.slug, "is_active": plan.is_active}
+
+
+@router.get("/payments")
+def admin_list_payments(db: Session = Depends(get_db)):
+    rows = db.query(PaymentRecord).order_by(PaymentRecord.created_at.desc()).limit(100).all()
+    return [
+        {
+            "id": p.id,
+            "user_id": p.user_id,
+            "plan_id": p.plan_id,
+            "external_payment_id": p.external_payment_id,
+            "provider": p.provider,
+            "amount_cents": p.amount_cents,
+            "currency": p.currency,
+            "status": p.status,
+            "paid_at": p.paid_at,
+            "created_at": p.created_at,
+        }
+        for p in rows
+    ]
+
+
+@router.post("/payments/{payment_id}/refund")
+def admin_refund_payment(
+    payment_id: str,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    payment = db.get(PaymentRecord, payment_id)
+    if payment is None:
+        raise NotFoundError("Payment record not found.")
+    payment.status = "refunded"
+    if payment.subscription_id:
+        sub = db.get(UserSubscription, payment.subscription_id)
+        if sub:
+            sub.status = "cancelled"
+    db.commit()
+    resolve_effective_entitlements(db, user_id=payment.user_id)
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="PAYMENT_REFUNDED",
+        target_type="payments",
+        target_id=payment.id,
+        ip_address=request.client.host if request.client else None,
+    )
+    return {"id": payment.id, "status": payment.status}
+
+
+# --- Admin Global AI Providers & Plan-Based Models ---
+@router.get("/providers")
+def admin_list_providers(db: Session = Depends(get_db)):
+    providers = db.query(AIProvider).order_by(AIProvider.created_at.desc()).all()
+    models = db.query(AIModel).all()
+    test_errors = db.query(ProviderTestLog).filter(ProviderTestLog.status == "failed").count()
+    return {
+        "providers": [
+            {
+                "id": p.id,
+                "provider_type": p.provider_type,
+                "display_name": p.display_name,
+                "is_enabled": p.is_enabled,
+                "is_default": p.is_default,
+                "is_global_admin_managed": p.is_global_admin_managed,
+                "allowed_plan_slugs": p.allowed_plan_slugs,
+                "connection_status": p.connection_status,
+                "last_error_summary": p.last_error_summary,
+            }
+            for p in providers
+        ],
+        "models": [
+            {
+                "id": m.id,
+                "provider_id": m.provider_id,
+                "model_identifier": m.model_identifier,
+                "display_name": m.display_name,
+                "is_enabled": m.is_enabled,
+                "is_default": m.is_default,
+                "allowed_plan_slugs": m.allowed_plan_slugs,
+            }
+            for m in models
+        ],
+        "failed_provider_tests": test_errors,
+    }
+
+
+@router.post("/providers", status_code=status.HTTP_201_CREATED)
+def admin_create_global_provider(
+    body: AdminGlobalProviderCreate,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    provider = create_provider(
+        db,
+        user_id=admin.user_id,
+        provider_type=body.provider_type,
+        display_name=body.display_name,
+        base_url=body.base_url,
+        is_enabled=True,
+        is_global_admin_managed=True,
+        allowed_plan_slugs=body.allowed_plan_slugs,
+    )
+    if body.api_key:
+        upsert_credential(
+            db,
+            user_id=admin.user_id,
+            provider_id=provider.id,
+            label="Admin Global Key",
+            raw_api_key=body.api_key,
+        )
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="ADMIN_GLOBAL_PROVIDER_CREATED",
+        target_type="ai_providers",
+        target_id=provider.id,
+        details={"provider_type": body.provider_type},
+        ip_address=request.client.host if request.client else None,
+    )
+    return {"id": provider.id, "display_name": provider.display_name}
+
+
+class AdminProviderUpdateRequest(BaseModel):
+    is_enabled: bool | None = None
+    allowed_plan_slugs: list[str] | None = None
+
+
+@router.patch("/providers/{provider_id}")
+def admin_update_provider(
+    provider_id: str,
+    body: AdminProviderUpdateRequest,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    provider = db.get(AIProvider, provider_id)
+    if provider is None:
+        raise NotFoundError("Provider not found.")
+    if body.is_enabled is not None:
+        provider.is_enabled = body.is_enabled
+    if body.allowed_plan_slugs is not None:
+        provider.allowed_plan_slugs = body.allowed_plan_slugs
+    db.commit()
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="ADMIN_PROVIDER_UPDATED",
+        target_type="ai_providers",
+        target_id=provider.id,
+        details=body.model_dump(exclude_unset=True),
+        ip_address=request.client.host if request.client else None,
+    )
+    return {"id": provider.id, "is_enabled": provider.is_enabled}
+
+
+@router.patch("/models/{model_id}")
+def admin_update_model_access(
+    model_id: str,
+    body: AdminModelAccessUpdate,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    model = db.get(AIModel, model_id)
+    if model is None:
+        raise NotFoundError("Model not found.")
+    if body.is_enabled is not None:
+        model.is_enabled = body.is_enabled
+    if body.is_default is not None:
+        model.is_default = body.is_default
+    if body.allowed_plan_slugs is not None:
+        model.allowed_plan_slugs = body.allowed_plan_slugs
+    db.commit()
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="ADMIN_MODEL_ACCESS_UPDATED",
+        target_type="ai_models",
+        target_id=model.id,
+        details=body.model_dump(exclude_unset=True),
+        ip_address=request.client.host if request.client else None,
+    )
+    return {"id": model.id, "is_enabled": model.is_enabled, "allowed_plan_slugs": model.allowed_plan_slugs}
+
+
+# --- App Control Center ---
+@router.get("/app-controls")
+def admin_get_app_controls(db: Session = Depends(get_db)):
+    seed_platform_defaults(db)
+    ctrl = db.get(GlobalAppControl, "global")
+    assert ctrl is not None
+    return {
+        "maintenance_mode": ctrl.maintenance_mode,
+        "maintenance_message": ctrl.maintenance_message,
+        "emergency_ai_stop": ctrl.emergency_ai_stop,
+        "min_supported_app_version": ctrl.min_supported_app_version,
+        "trial_duration_days": ctrl.trial_duration_days,
+        "announcement_title": ctrl.announcement_title,
+        "announcement_body": ctrl.announcement_body,
+        "announcement_active": ctrl.announcement_active,
+        "enabled_features": ctrl.enabled_features,
+        "provider_availability": ctrl.provider_availability,
+    }
+
+
+@router.patch("/app-controls")
+def admin_update_app_controls(
+    body: AppControlsUpdateRequest,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    seed_platform_defaults(db)
+    ctrl = db.get(GlobalAppControl, "global")
+    assert ctrl is not None
+    updates = body.model_dump(exclude_unset=True)
+    for k, v in updates.items():
+        setattr(ctrl, k, v)
+    db.commit()
+    db.refresh(ctrl)
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="APP_CONTROLS_UPDATED",
+        target_type="global_app_controls",
+        target_id="global",
+        details=updates,
+        ip_address=request.client.host if request.client else None,
+    )
+    return admin_get_app_controls(db=db)
+
+
+@router.get("/audit-logs")
+def admin_list_audit_logs(db: Session = Depends(get_db)):
+    rows = db.query(AdminAuditLog).order_by(AdminAuditLog.created_at.desc()).limit(100).all()
+    return [
+        {
+            "id": a.id,
+            "admin_user_id": a.admin_user_id,
+            "action": a.action,
+            "target_type": a.target_type,
+            "target_id": a.target_id,
+            "details": a.details,
+            "ip_address": a.ip_address,
+            "created_at": a.created_at,
+        }
+        for a in rows
+    ]

@@ -1,0 +1,428 @@
+import { Cpu, FlaskConical, KeyRound, Plus, RefreshCw, Server, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import {
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  DataTable,
+  ErrorBanner,
+  Input,
+  LoadingState,
+  Select,
+  Switch,
+  type TableColumn,
+} from '../../components/ui';
+import { useAppState } from '../../contexts/appStateStore';
+import { useToast } from '../../contexts/toastStore';
+import { apiClient, ApiClientError } from '../../services/apiClient';
+
+interface AdminProviderRow {
+  id: string;
+  provider_type: string;
+  display_name: string;
+  is_enabled: boolean;
+  is_default: boolean;
+  is_global_admin_managed: boolean;
+  allowed_plan_slugs: string[];
+  connection_status: string;
+  last_error_summary: string | null;
+}
+
+interface AdminModelRow {
+  id: string;
+  provider_id: string;
+  model_identifier: string;
+  display_name: string;
+  is_enabled: boolean;
+  is_default: boolean;
+  allowed_plan_slugs: string[];
+}
+
+interface AdminProvidersResponse {
+  providers: AdminProviderRow[];
+  models: AdminModelRow[];
+  failed_provider_tests: number;
+}
+
+export function AdminProvidersPage() {
+  const { accessToken } = useAppState();
+  const { addToast } = useToast();
+
+  const [data, setData] = useState<AdminProvidersResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [providerType, setProviderType] = useState('openai');
+  const [displayName, setDisplayName] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [planAccessPreset, setPlanAccessPreset] = useState('all');
+  const [creating, setCreating] = useState(false);
+
+  const loadProviders = useCallback(async () => {
+    if (!accessToken) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiClient.get<AdminProvidersResponse>('/admin/providers', accessToken);
+      setData(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load AI providers.');
+    } finally {
+      setLoading(false);
+    }
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    let active = true;
+    apiClient
+      .get<AdminProvidersResponse>('/admin/providers', accessToken)
+      .then((res) => {
+        if (!active) return;
+        setData(res);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : 'Failed to load AI providers.');
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [accessToken]);
+
+  const handleCreateGlobalProvider = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!accessToken || !displayName.trim()) return;
+    setCreating(true);
+    const allowedPlanSlugs =
+      planAccessPreset === 'paid'
+        ? ['pro', 'premium']
+        : planAccessPreset === 'premium'
+          ? ['premium']
+          : ['free', 'pro', 'premium'];
+
+    try {
+      await apiClient.post(
+        '/admin/providers',
+        {
+          provider_type: providerType,
+          display_name: displayName.trim(),
+          base_url: baseUrl.trim() || null,
+          api_key: apiKey.trim() || null,
+          allowed_plan_slugs: allowedPlanSlugs,
+        },
+        accessToken,
+      );
+      setDisplayName('');
+      setBaseUrl('');
+      setApiKey('');
+      addToast({
+        title: 'Global AI provider saved',
+        description: 'Credentials are AES-256-GCM encrypted on the backend.',
+        type: 'success',
+      });
+      await loadProviders();
+    } catch (err) {
+      addToast({
+        title: 'Provider creation failed',
+        description: err instanceof ApiClientError ? err.message : 'Request failed.',
+        type: 'error',
+      });
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleTestProvider = async (providerId: string) => {
+    if (!accessToken) return;
+    try {
+      const res = await apiClient.post<{ status: string; summary: string }>(
+        `/providers/${providerId}/test`,
+        {},
+        accessToken,
+      );
+      addToast({
+        title: `Provider test: ${res.status}`,
+        description: res.summary,
+        type: res.status === 'success' ? 'success' : 'error',
+      });
+      await loadProviders();
+    } catch (err) {
+      addToast({
+        title: 'Test failed',
+        description: err instanceof ApiClientError ? err.message : 'Provider connection check failed.',
+        type: 'error',
+      });
+    }
+  };
+
+  const handleDiscoverModels = async (providerId: string) => {
+    if (!accessToken) return;
+    try {
+      const res = await apiClient.post<{ discovered: number }>(`/providers/${providerId}/models/discover`, {}, accessToken);
+      addToast({ title: `Synced ${res.discovered} model(s)`, type: 'success' });
+      await loadProviders();
+    } catch (err) {
+      addToast({
+        title: 'Model discovery failed',
+        description: err instanceof ApiClientError ? err.message : 'Failed to fetch models.',
+        type: 'error',
+      });
+    }
+  };
+
+  const updateModelAccess = async (model: AdminModelRow, patch: Partial<AdminModelRow>) => {
+    if (!accessToken) return;
+    try {
+      await apiClient.patch(`/admin/models/${model.id}`, patch, accessToken);
+      addToast({ title: `Updated ${model.display_name}`, type: 'success' });
+      await loadProviders();
+    } catch (err) {
+      addToast({
+        title: 'Model update failed',
+        description: err instanceof Error ? err.message : 'Could not update model.',
+        type: 'error',
+      });
+    }
+  };
+
+  if (loading && !data) {
+    return <LoadingState label="Loading global providers & plan models..." />;
+  }
+
+  const providerCols: TableColumn<AdminProviderRow>[] = [
+    {
+      key: 'name',
+      header: 'Provider',
+      render: (row) => (
+        <div>
+          <p className="font-medium text-[var(--text-primary)]">{row.display_name}</p>
+          <p className="text-xs text-[var(--text-muted)]">
+            {row.provider_type} • Plans: {(row.allowed_plan_slugs ?? []).join(', ')}
+          </p>
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Connection',
+      render: (row) => (
+        <div className="space-y-1">
+          <Badge
+            variant={
+              row.connection_status === 'connected'
+                ? 'success'
+                : row.connection_status === 'error'
+                  ? 'danger'
+                  : 'warning'
+            }
+          >
+            {row.connection_status}
+          </Badge>
+          {row.last_error_summary && <p className="max-w-xs truncate text-[11px] text-rose-400">{row.last_error_summary}</p>}
+        </div>
+      ),
+    },
+    {
+      key: 'scope',
+      header: 'Scope',
+      render: (row) => (
+        <Badge variant={row.is_global_admin_managed ? 'violet' : 'default'}>
+          {row.is_global_admin_managed ? 'Global Platform' : 'User Scoped'}
+        </Badge>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      render: (row) => (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<FlaskConical className="h-3.5 w-3.5" />}
+            onClick={() => void handleTestProvider(row.id)}
+          >
+            Test Key
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<Sparkles className="h-3.5 w-3.5" />}
+            onClick={() => void handleDiscoverModels(row.id)}
+          >
+            Discover Models
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  const modelCols: TableColumn<AdminModelRow>[] = [
+    {
+      key: 'model',
+      header: 'Model',
+      render: (row) => (
+        <div>
+          <p className="font-medium text-[var(--text-primary)]">{row.display_name}</p>
+          <p className="font-mono text-xs text-[var(--text-muted)]">{row.model_identifier}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'enabled',
+      header: 'Enabled',
+      render: (row) => (
+        <Switch
+          checked={row.is_enabled}
+          onChange={(checked) => void updateModelAccess(row, { is_enabled: checked })}
+        />
+      ),
+    },
+    {
+      key: 'plans',
+      header: 'Allowed Plans',
+      render: (row) => {
+        const key = row.allowed_plan_slugs.includes('free')
+          ? 'all'
+          : row.allowed_plan_slugs.includes('pro')
+            ? 'paid'
+            : 'premium';
+        return (
+          <Select
+            value={key}
+            onChange={(e) => {
+              const v = e.target.value;
+              const next =
+                v === 'all' ? ['free', 'pro', 'premium'] : v === 'paid' ? ['pro', 'premium'] : ['premium'];
+              void updateModelAccess(row, { allowed_plan_slugs: next });
+            }}
+          >
+            <option value="all">Free, Pro, Premium</option>
+            <option value="paid">Pro & Premium Only</option>
+            <option value="premium">Premium Only</option>
+          </Select>
+        );
+      },
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold text-[var(--text-primary)]">Global AI Providers & Model Access</h2>
+          <p className="text-xs text-[var(--text-muted)]">
+            Configure backend-managed provider keys and restrict models by subscription tier.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Badge variant={data && data.failed_provider_tests > 0 ? 'warning' : 'success'}>
+            Failed Provider Tests: {data?.failed_provider_tests ?? 0}
+          </Badge>
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<RefreshCw className="h-3.5 w-3.5" />}
+            onClick={() => void loadProviders()}
+            loading={loading}
+          >
+            Refresh
+          </Button>
+        </div>
+      </div>
+
+      {error && <ErrorBanner title="Failed to load global providers" message={error} />}
+
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+        <Card>
+          <CardHeader
+            title="Add Global Provider"
+            subtitle="Encrypted server-side with AES-256-GCM"
+            icon={<Plus className="h-4 w-4" />}
+          />
+          <CardBody>
+            <form onSubmit={(e) => void handleCreateGlobalProvider(e)} className="space-y-3.5">
+              <Select label="Provider Type" value={providerType} onChange={(e) => setProviderType(e.target.value)}>
+                <option value="openai">OpenAI</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="anthropic">Anthropic Claude</option>
+                <option value="groq">Groq</option>
+                <option value="custom_openai">Custom OpenAI-Compatible</option>
+              </Select>
+              <Input
+                label="Display Name"
+                placeholder="Platform Gemini Primary"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                required
+              />
+              {providerType === 'custom_openai' && (
+                <Input
+                  label="Base URL"
+                  placeholder="https://api.example.com/v1"
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                />
+              )}
+              <Input
+                label="API Key (Optional at creation)"
+                type="password"
+                placeholder="Never returned to frontend after save"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+              />
+              <Select
+                label="Default Plan Access"
+                value={planAccessPreset}
+                onChange={(e) => setPlanAccessPreset(e.target.value)}
+              >
+                <option value="all">Free, Pro, Premium</option>
+                <option value="paid">Pro & Premium Only</option>
+                <option value="premium">Premium Only</option>
+              </Select>
+              <Button type="submit" className="w-full" icon={<KeyRound className="h-4 w-4" />} loading={creating}>
+                Save Global Provider
+              </Button>
+            </form>
+          </CardBody>
+        </Card>
+
+        <Card className="xl:col-span-2">
+          <CardHeader title="Configured Providers" icon={<Server className="h-4 w-4" />} />
+          <CardBody className="p-0">
+            <DataTable
+              columns={providerCols}
+              data={data?.providers ?? []}
+              rowKey={(row) => row.id}
+              emptyTitle="No global providers registered"
+              emptyDescription="Add a provider on the left to manage platform AI routing."
+            />
+          </CardBody>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader
+          title="Model Plan Permissions"
+          subtitle="Control which subscription tiers can invoke each model"
+          icon={<Cpu className="h-4 w-4" />}
+        />
+        <CardBody className="p-0">
+          <DataTable
+            columns={modelCols}
+            data={data?.models ?? []}
+            rowKey={(row) => row.id}
+            emptyTitle="No models synced yet"
+            emptyDescription="Discover models from any configured provider above."
+          />
+        </CardBody>
+      </Card>
+    </div>
+  );
+}
