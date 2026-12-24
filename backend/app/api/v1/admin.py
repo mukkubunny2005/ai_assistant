@@ -13,6 +13,8 @@ from app.db.session import get_db, seed_platform_defaults
 from app.models.entities import (
     AIModel,
     AIProvider,
+    ApiCredential,
+    ApiKeyModelAccess,
     AdminAuditLog,
     GlobalAppControl,
     NotificationItem,
@@ -23,6 +25,7 @@ from app.models.entities import (
     UsageLog,
     UserSubscription,
 )
+from app.schemas.ai import CredentialOut
 from app.services.admin_command_service import build_command_center_telemetry
 from app.services.provider_service import (
     create_provider,
@@ -687,6 +690,39 @@ def admin_list_providers(db: Session = Depends(get_db)):
         if provider_ids
         else []
     )
+    credentials = (
+        db.query(ApiCredential)
+        .filter(
+            ApiCredential.user_id == admin.user_id,
+            ApiCredential.provider_id.in_(provider_ids),
+        )
+        .order_by(ApiCredential.created_at.desc())
+        .all()
+        if provider_ids
+        else []
+    )
+    credential_map = {credential.id: credential for credential in credentials}
+    model_ids = [model.id for model in models]
+    model_key_map: dict[str, list[dict]] = {model_id: [] for model_id in model_ids}
+    if model_ids:
+        for access in (
+            db.query(ApiKeyModelAccess)
+            .filter(
+                ApiKeyModelAccess.model_id.in_(model_ids),
+                ApiKeyModelAccess.is_accessible.is_(True),
+            )
+            .all()
+        ):
+            credential = credential_map.get(access.credential_id)
+            if credential:
+                model_key_map.setdefault(access.model_id, []).append(
+                    {
+                        "id": credential.id,
+                        "label": credential.label,
+                        "key_last4": credential.key_last4,
+                        "validation_status": credential.validation_status,
+                    }
+                )
     test_errors = (
         db.query(ProviderTestLog)
         .filter(
@@ -709,6 +745,11 @@ def admin_list_providers(db: Session = Depends(get_db)):
                 "allowed_plan_slugs": p.allowed_plan_slugs,
                 "connection_status": p.connection_status,
                 "last_error_summary": p.last_error_summary,
+                "credentials": [
+                    CredentialOut.model_validate(credential).model_dump()
+                    for credential in credentials
+                    if credential.provider_id == p.id
+                ],
             }
             for p in providers
         ],
@@ -721,6 +762,7 @@ def admin_list_providers(db: Session = Depends(get_db)):
                 "is_enabled": m.is_enabled,
                 "is_default": m.is_default,
                 "allowed_plan_slugs": m.allowed_plan_slugs,
+                "api_keys": model_key_map.get(m.id, []),
             }
             for m in models
         ],
@@ -765,9 +807,44 @@ def admin_create_global_provider(
     return {"id": provider.id, "display_name": provider.display_name}
 
 
+class AdminGlobalCredentialCreate(BaseModel):
+    label: str = Field(default="Platform API Key", min_length=1, max_length=120)
+    api_key: str = Field(min_length=8, max_length=512)
+
+
 class AdminProviderUpdateRequest(BaseModel):
     is_enabled: bool | None = None
     allowed_plan_slugs: list[str] | None = None
+
+
+@router.post("/providers/{provider_id}/credentials", status_code=status.HTTP_201_CREATED)
+def admin_add_global_provider_credential(
+    provider_id: str,
+    body: AdminGlobalCredentialCreate,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    provider = db.get(AIProvider, provider_id)
+    if provider is None or not provider.is_global_admin_managed or provider.user_id != admin.user_id:
+        raise NotFoundError("Global AI provider not found.")
+    credential = upsert_credential(
+        db,
+        user_id=admin.user_id,
+        provider_id=provider.id,
+        label=body.label,
+        raw_api_key=body.api_key,
+    )
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="ADMIN_GLOBAL_PROVIDER_CREDENTIAL_ADDED",
+        target_type="api_credentials",
+        target_id=credential.id,
+        details={"provider_id": provider.id, "label": credential.label},
+        ip_address=request.client.host if request.client else None,
+    )
+    return CredentialOut.model_validate(credential)
 
 
 @router.patch("/providers/{provider_id}")
