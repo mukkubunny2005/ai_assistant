@@ -54,6 +54,9 @@ def test_trial_creation_anti_repeat_and_utc_expiry_downgrade(client, auth_header
     assert after_body["is_trial"] is False
     assert after_body["is_downgraded_to_free"] is True
     assert after_body["effective_features"]["ai_chat"] is True
+    assert after_body["effective_features"]["phone_control"] is False
+    assert after_body["effective_features"]["file_analysis"] is False
+    assert after_body["effective_features"]["voice_assistant"] is False
     assert after_body["effective_features"]["automations"] is False
     assert after_body["effective_features"]["excel_export"] is False
 
