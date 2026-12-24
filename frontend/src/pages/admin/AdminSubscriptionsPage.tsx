@@ -59,6 +59,7 @@ export function AdminSubscriptionsPage() {
   const [slug, setSlug] = useState('');
   const [name, setName] = useState('');
   const [priceCents, setPriceCents] = useState('2900');
+  const [currency, setCurrency] = useState('INR');
   const [billingPeriod, setBillingPeriod] = useState('monthly');
   const [dailyLimit, setDailyLimit] = useState('150');
   const [monthlyLimit, setMonthlyLimit] = useState('3000');
@@ -67,6 +68,7 @@ export function AdminSubscriptionsPage() {
 
   const [editingPlan, setEditingPlan] = useState<AdminPlanRow | null>(null);
   const [editPriceCents, setEditPriceCents] = useState('0');
+  const [editCurrency, setEditCurrency] = useState('INR');
   const [editDailyLimit, setEditDailyLimit] = useState('50');
   const [editMonthlyLimit, setEditMonthlyLimit] = useState('1000');
   const [editMaxMemories, setEditMaxMemories] = useState('50');
@@ -125,7 +127,7 @@ export function AdminSubscriptionsPage() {
           name: name.trim(),
           description: `${name.trim()} tier`,
           price_cents: Number(priceCents) || 0,
-          currency: 'USD',
+          currency,
           billing_period: billingPeriod,
           daily_ai_requests_limit: Number(dailyLimit) || 50,
           monthly_ai_requests_limit: Number(monthlyLimit) || 1000,
@@ -161,6 +163,7 @@ export function AdminSubscriptionsPage() {
         `/admin/plans/${editingPlan.id}`,
         {
           price_cents: Number(editPriceCents) || 0,
+          currency: editCurrency,
           daily_ai_requests_limit: Number(editDailyLimit) || 0,
           monthly_ai_requests_limit: Number(editMonthlyLimit) || 0,
           max_memories: Number(editMaxMemories) || 0,
@@ -215,7 +218,7 @@ export function AdminSubscriptionsPage() {
       header: 'Price',
       render: (row) => (
         <span className="font-medium">
-          ${(row.price_cents / 100).toFixed(2)} / {row.billing_period}
+          {row.currency} {(row.price_cents / 100).toFixed(2)} / {row.billing_period}
         </span>
       ),
     },
@@ -246,6 +249,7 @@ export function AdminSubscriptionsPage() {
           onClick={() => {
             setEditingPlan(row);
             setEditPriceCents(String(row.price_cents));
+            setEditCurrency(row.currency);
             setEditDailyLimit(String(row.daily_ai_requests_limit));
             setEditMonthlyLimit(String(row.monthly_ai_requests_limit));
             setEditMaxMemories(String(row.max_memories));
@@ -269,7 +273,7 @@ export function AdminSubscriptionsPage() {
       header: 'Amount',
       render: (row) => (
         <span>
-          {row.currency} ${(row.amount_cents / 100).toFixed(2)}
+          {row.currency} {(row.amount_cents / 100).toFixed(2)}
         </span>
       ),
     },
@@ -340,8 +344,14 @@ export function AdminSubscriptionsPage() {
             <form onSubmit={(e) => void handleCreatePlan(e)} className="space-y-3.5">
               <Input label="Plan Slug" placeholder="enterprise" value={slug} onChange={(e) => setSlug(e.target.value)} required />
               <Input label="Display Name" placeholder="Enterprise" value={name} onChange={(e) => setName(e.target.value)} required />
+              <Select label="Currency" value={currency} onChange={(e) => setCurrency(e.target.value)}>
+                <option value="INR">INR</option>
+                <option value="USD">USD</option>
+                <option value="EUR">EUR</option>
+                <option value="GBP">GBP</option>
+              </Select>
               <Input
-                label="Price (USD Cents)"
+                label="Price (Minor Units: paise/cents)"
                 type="number"
                 value={priceCents}
                 onChange={(e) => setPriceCents(e.target.value)}
@@ -402,8 +412,14 @@ export function AdminSubscriptionsPage() {
         }
       >
         <div className="space-y-4">
+          <Select label="Currency" value={editCurrency} onChange={(e) => setEditCurrency(e.target.value)}>
+            <option value="INR">INR</option>
+            <option value="USD">USD</option>
+            <option value="EUR">EUR</option>
+            <option value="GBP">GBP</option>
+          </Select>
           <Input
-            label="Price (USD Cents)"
+            label="Price (Minor Units: paise/cents)"
             type="number"
             value={editPriceCents}
             onChange={(e) => setEditPriceCents(e.target.value)}
