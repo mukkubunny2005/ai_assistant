@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'core/theme/app_theme.dart';
 import 'screens/splash/splash_screen.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const AIControllerApp());
 }
 
@@ -13,12 +15,8 @@ class AIControllerApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'AI Controller',
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF080719),
-        useMaterial3: true,
-      ),
+      title: 'AI Assistant',
+      theme: AppTheme.darkTheme,
       home: const SplashScreen(),
     );
   }
