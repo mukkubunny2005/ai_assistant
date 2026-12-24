@@ -112,6 +112,7 @@ export function AppStateProvider({ children, initialSession }: AppStateProviderP
           is_enabled: boolean;
           is_default: boolean;
           is_fallback: boolean;
+          is_global_admin_managed: boolean;
           connection_status: AIProvider['connectionStatus'];
           last_tested_at: string | null;
           last_error_summary: string | null;
@@ -344,6 +345,7 @@ export function AppStateProvider({ children, initialSession }: AppStateProviderP
           isEnabled: p.is_enabled,
           isDefault: p.is_default,
           isFallback: p.is_fallback,
+          isGlobalAdminManaged: p.is_global_admin_managed,
           connectionStatus: p.connection_status,
           lastTestedAt: p.last_tested_at,
           lastErrorSummary: p.last_error_summary,
