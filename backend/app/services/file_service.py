@@ -340,6 +340,7 @@ async def analyze_uploaded_file(
         user_id,
         provider,
         credential_id=settings_row.default_credential_id if settings_row else None,
+        model_id=model.id,
     )
     adapter = get_provider_adapter(provider.provider_type, provider.base_url)
 
