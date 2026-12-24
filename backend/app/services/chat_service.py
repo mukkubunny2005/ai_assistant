@@ -212,7 +212,7 @@ async def execute_chat_completion(
         streaming=False,
     )
 
-    cred, api_key = get_decrypted_key_for_provider(db, user_id, provider)
+    cred, api_key = get_decrypted_key_for_provider(db, user_id, provider, model_id=model.id)
 
     clean_attachment_ids = [aid for aid in (attachment_ids or []) if aid]
     attachment_blocks: list[str] = []
@@ -277,7 +277,8 @@ async def execute_chat_completion(
             fb_model: AIModel = get_accessible_model(db, user_id, settings_row.fallback_model_id)
             if fb_provider.is_enabled and fb_model.is_enabled:
                 fb_cred, fb_key = get_decrypted_key_for_provider(
-                    db, user_id, fb_provider, credential_id=settings_row.fallback_credential_id
+                    db, user_id, fb_provider, credential_id=settings_row.fallback_credential_id,
+                    model_id=fb_model.id,
                 )
                 fb_adapter = get_provider_adapter(fb_provider.provider_type, fb_provider.base_url)
                 fb_payload = ChatRequestPayload(
@@ -372,7 +373,7 @@ async def stream_chat_completion(
         system_override=system_instructions,
         streaming=True,
     )
-    cred, api_key = get_decrypted_key_for_provider(db, user_id, provider)
+    cred, api_key = get_decrypted_key_for_provider(db, user_id, provider, model_id=model.id)
 
     user_msg = ChatMessage(
         user_id=user_id,
