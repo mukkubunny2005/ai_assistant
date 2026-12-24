@@ -69,7 +69,7 @@ class SupabaseAuthService {
         );
       }
 
-      AuthSession.instance.setTokens(
+      await AuthSession.instance.setTokens(
         accessToken: data['access_token'] as String,
         refreshToken: data['refresh_token'] as String?,
         email: email,
