@@ -46,6 +46,8 @@ class ChatRequestPayload:
     system_instructions: str | None = None
     temperature: float = 0.4
     max_output_tokens: int = 2048
+    # Optional base64 image inputs for providers/models with vision capability.
+    images: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
