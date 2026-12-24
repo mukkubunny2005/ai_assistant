@@ -408,15 +408,22 @@ def activate_paid_subscription(
         .first()
     )
     if existing_payment is not None:
-        current_sub = (
-            db.query(UserSubscription)
-            .filter(UserSubscription.user_id == user_id)
-            .order_by(UserSubscription.created_at.desc())
-            .first()
-        )
-        if current_sub is None:
-            raise ConflictError("Duplicate payment detected without active subscription.")
-        return current_sub, existing_payment
+        if existing_payment.user_id != user_id or existing_payment.plan_id != plan.id:
+            raise ConflictError("Payment reference does not match this user and subscription plan.")
+        if existing_payment.status == "paid":
+            current_sub = (
+                db.query(UserSubscription)
+                .filter(UserSubscription.user_id == user_id)
+                .order_by(UserSubscription.created_at.desc())
+                .first()
+            )
+            if current_sub is None:
+                raise ConflictError("Duplicate payment detected without active subscription.")
+            return current_sub, existing_payment
+        if existing_payment.status != "pending":
+            raise ConflictError("Only a pending payment can be activated.")
+        if existing_payment.provider != provider:
+            raise ConflictError("Payment provider does not match the pending checkout.")
 
     now = datetime.now(timezone.utc)
     days = 365 if plan.billing_period == "yearly" else 30
@@ -446,18 +453,24 @@ def activate_paid_subscription(
     if th and th.outcome == "active":
         th.outcome = "converted"
 
-    payment = PaymentRecord(
-        user_id=user_id,
-        subscription_id=sub.id,
-        plan_id=plan.id,
-        external_payment_id=external_payment_id,
-        provider=provider,
-        amount_cents=plan.price_cents,
-        currency=plan.currency,
-        status="paid",
-        paid_at=now,
-    )
-    db.add(payment)
+    if existing_payment is not None:
+        payment = existing_payment
+        payment.subscription_id = sub.id
+        payment.status = "paid"
+        payment.paid_at = now
+    else:
+        payment = PaymentRecord(
+            user_id=user_id,
+            subscription_id=sub.id,
+            plan_id=plan.id,
+            external_payment_id=external_payment_id,
+            provider=provider,
+            amount_cents=plan.price_cents,
+            currency=plan.currency,
+            status="paid",
+            paid_at=now,
+        )
+        db.add(payment)
     db.commit()
     db.refresh(sub)
     db.refresh(payment)
