@@ -55,6 +55,7 @@ export function ChatPage() {
     models,
     aiConfig,
     setAiConfig,
+    entitlements,
     isLoadingData,
     accessToken,
   } = useAppState();
@@ -308,7 +309,13 @@ export function ChatPage() {
 
     setIsProcessing(true);
     try {
-      if (aiConfig.streamResponses && currentAttachments.length === 0) {
+      // Free-tier users retain normal chat after expiry; use non-streaming chat
+      // when their plan does not include the separate streaming feature.
+      if (
+        aiConfig.streamResponses &&
+        entitlements?.effective_features.streaming !== false &&
+        currentAttachments.length === 0
+      ) {
         const streamMsgId = `msg-${Date.now()}-stream`;
         setConversations((prev) =>
           prev.map((c) =>
