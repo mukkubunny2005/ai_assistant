@@ -57,8 +57,9 @@ export function ModelsPage() {
   }
 
   const userProviders = providers.filter((provider) => !provider.isGlobalAdminManaged);
+  const filteredProviderIsUserOwned = userProviders.some((provider) => provider.id === providerFilter);
   const effectiveDiscoverProvId =
-    discoverProviderId || (providerFilter !== 'all' ? providerFilter : userProviders[0]?.id ?? '');
+    discoverProviderId || (filteredProviderIsUserOwned ? providerFilter : userProviders[0]?.id ?? '');
   const discoverKeys = credentials.filter(
     (c) => c.providerId === effectiveDiscoverProvId && c.isEnabled,
   );
