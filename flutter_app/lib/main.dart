@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'core/theme/app_theme.dart';
+import 'core/auth/auth_session.dart';
 import 'screens/splash/splash_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  AuthSession.instance.restore();
   runApp(const AIControllerApp());
 }
 
