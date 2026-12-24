@@ -196,6 +196,11 @@ def test_admin_rbac_privacy_suspension_and_emergency_ai_stop(client, auth_header
     # Non-admin blocked from admin endpoints
     assert client.get("/api/v1/admin/dashboard", headers=auth_headers_user_a).status_code == 403
     assert client.get("/api/v1/admin/users", headers=auth_headers_user_a).status_code == 403
+    assert client.get("/api/v1/admin/users/user-b-uuid", headers=auth_headers_user_a).status_code == 403
+    assert client.get("/api/v1/admin/plans", headers=auth_headers_user_a).status_code == 403
+    assert client.get("/api/v1/admin/payments", headers=auth_headers_user_a).status_code == 403
+    assert client.get("/api/v1/admin/analytics", headers=auth_headers_user_a).status_code == 403
+    assert client.get("/api/v1/admin/app-controls", headers=auth_headers_user_a).status_code == 403
 
     # Promote user-a to admin in DB
     with SessionLocal() as db:
