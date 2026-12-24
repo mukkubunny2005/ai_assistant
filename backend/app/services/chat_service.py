@@ -379,10 +379,10 @@ async def stream_chat_completion(
         )
         adapter = get_provider_adapter(provider.provider_type, provider.base_url)
     except AppError as exc:
-        yield f"data: {json.dumps({'error': str(exc)[:300]})}\\n\\n"
+        yield f"data: {json.dumps({'error': str(exc)[:300]})}\n\n"
         return
     except Exception:
-        yield f"data: {json.dumps({'error': 'Unable to prepare the AI streaming request. Check your AI configuration and try again.'})}\\n\\n"
+        yield f"data: {json.dumps({'error': 'Unable to prepare the AI streaming request. Check your AI configuration and try again.'})}\n\n"
         return
 
     user_msg = ChatMessage(
