@@ -575,9 +575,11 @@ export function ModelsPage() {
                   Configure as Default
                 </Button>
               </Link>
-              <Link to="/playground">
-                <Button size="sm">Open in Playground</Button>
-              </Link>
+              {!detailModel.isGlobalAdminManaged && (
+                <Link to="/playground">
+                  <Button size="sm">Open in Playground</Button>
+                </Link>
+              )}
             </div>
           </div>
         )}
