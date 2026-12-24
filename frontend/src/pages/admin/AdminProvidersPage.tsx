@@ -76,6 +76,7 @@ export function AdminProvidersPage() {
   const [credentialLabel, setCredentialLabel] = useState('Platform API Key');
   const [credentialValue, setCredentialValue] = useState('');
   const [savingCredential, setSavingCredential] = useState(false);
+  const [selectedCredentialByProvider, setSelectedCredentialByProvider] = useState<Record<string, string>>({});
 
   const loadProviders = useCallback(async () => {
     if (!accessToken) return;
@@ -179,11 +180,11 @@ export function AdminProvidersPage() {
     }
   };
 
-  const handleTestProvider = async (providerId: string) => {
+  const handleTestProvider = async (providerId: string, credentialId?: string) => {
     if (!accessToken) return;
     try {
       const res = await apiClient.post<{ status: string; summary: string }>(
-        `/admin/providers/${providerId}/test`,
+        `/admin/providers/${providerId}/test${credentialId ? `?credential_id=${encodeURIComponent(credentialId)}` : ''}`,
         {},
         accessToken,
       );
@@ -202,10 +203,10 @@ export function AdminProvidersPage() {
     }
   };
 
-  const handleDiscoverModels = async (providerId: string) => {
+  const handleDiscoverModels = async (providerId: string, credentialId?: string) => {
     if (!accessToken) return;
     try {
-      const res = await apiClient.post<{ discovered: number }>(`/admin/providers/${providerId}/models/discover`, {}, accessToken);
+      const res = await apiClient.post<{ discovered: number }>(`/admin/providers/${providerId}/models/discover${credentialId ? `?credential_id=${encodeURIComponent(credentialId)}` : ''}`, {}, accessToken);
       addToast({ title: `Synced ${res.discovered} model(s)`, type: 'success' });
       await loadProviders();
     } catch (err) {
@@ -325,38 +326,63 @@ export function AdminProvidersPage() {
     {
       key: 'actions',
       header: 'Actions',
-      render: (row) => (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={<Plus className="h-3.5 w-3.5" />}
-            onClick={() => {
-              setCredentialProvider(row);
-              setCredentialLabel('Platform API Key');
-              setCredentialValue('');
-            }}
-          >
-            Add Key
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            icon={<FlaskConical className="h-3.5 w-3.5" />}
-            onClick={() => void handleTestProvider(row.id)}
-          >
-            Test Key
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={<Sparkles className="h-3.5 w-3.5" />}
-            onClick={() => void handleDiscoverModels(row.id)}
-          >
-            Discover Models
-          </Button>
-        </div>
-      ),
+      render: (row) => {
+        const selectedCredentialId =
+          selectedCredentialByProvider[row.id] ??
+          row.credentials.find((credential) => credential.is_enabled)?.id ??
+          '';
+        const enabledCredentials = row.credentials.filter((credential) => credential.is_enabled);
+        return (
+          <div className="flex min-w-[240px] flex-col gap-2">
+            <Select
+              value={selectedCredentialId}
+              onChange={(e) => setSelectedCredentialByProvider((prev) => ({ ...prev, [row.id]: e.target.value }))}
+            >
+              {enabledCredentials.length === 0 ? (
+                <option value="">No enabled API key</option>
+              ) : (
+                enabledCredentials.map((credential) => (
+                  <option key={credential.id} value={credential.id}>
+                    {credential.label} (••{credential.key_last4})
+                  </option>
+                ))
+              )}
+            </Select>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<Plus className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  setCredentialProvider(row);
+                  setCredentialLabel('Platform API Key');
+                  setCredentialValue('');
+                }}
+              >
+                Add Key
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!selectedCredentialId}
+                icon={<FlaskConical className="h-3.5 w-3.5" />}
+                onClick={() => void handleTestProvider(row.id, selectedCredentialId)}
+              >
+                Test Key
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!selectedCredentialId}
+                icon={<Sparkles className="h-3.5 w-3.5" />}
+                onClick={() => void handleDiscoverModels(row.id, selectedCredentialId)}
+              >
+                Discover Models
+              </Button>
+            </div>
+          </div>
+        );
+      },
     },
   ];
 
