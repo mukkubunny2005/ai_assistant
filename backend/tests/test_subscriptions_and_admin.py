@@ -80,6 +80,34 @@ def test_trial_creation_anti_repeat_and_utc_expiry_downgrade(client, auth_header
     assert recreated_ent["plan"]["slug"] == "free"
 
 
+def test_checkout_reference_cannot_disclose_another_users_payment(client, auth_headers_user_a, auth_headers_user_b):
+    client.get("/api/v1/me/entitlements", headers=auth_headers_user_a)
+    client.get("/api/v1/me/entitlements", headers=auth_headers_user_b)
+
+    created = client.post(
+        "/api/v1/payments/checkout",
+        headers=auth_headers_user_a,
+        json={
+            "plan_slug": "pro",
+            "external_payment_id": "shared-payment-reference-001",
+            "provider": "test",
+        },
+    )
+    assert created.status_code == 200
+
+    reused = client.post(
+        "/api/v1/payments/checkout",
+        headers=auth_headers_user_b,
+        json={
+            "plan_slug": "pro",
+            "external_payment_id": "shared-payment-reference-001",
+            "provider": "test",
+        },
+    )
+    assert reused.status_code == 409
+    assert created.json()["payment_id"] not in reused.text
+
+
 def test_payment_webhook_idempotency_and_refund_downgrade(client, auth_headers_user_a, monkeypatch):
     monkeypatch.setenv("PAYMENT_WEBHOOK_SECRET", "whsec_test_secret_123456")
     get_settings.cache_clear()
