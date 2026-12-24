@@ -42,6 +42,7 @@ class OpenAICompatibleAdapter(BaseAIProviderAdapter):
             raise ValueError(f"Provider '{provider_type}' requires a valid base_url.")
         self.base_url = resolved.rstrip("/")
         self.supports_discovery = provider_type not in _NO_DISCOVERY_PROVIDERS
+        self.supports_vision = True
 
     def _headers(self, api_key: str) -> dict[str, str]:
         return {
