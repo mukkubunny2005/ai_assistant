@@ -392,6 +392,11 @@ export function FileAnalysisPage() {
                       placeholder="Summarize key findings, extract action items, or inspect specific numbers..."
                       rows={3}
                     />
+                    {!canAnalyzeFiles && (
+                      <p className="text-xs text-amber-300">
+                        File Analysis is not included in your current plan. Uploaded files remain private; normal AI chat is still available.
+                      </p>
+                    )}
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
                         type="submit"
