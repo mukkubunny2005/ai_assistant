@@ -419,6 +419,36 @@ export function ProvidersPage() {
               '';
             const providerModelsCount = models.filter((m) => m.providerId === provider.id).length;
 
+            if (provider.isGlobalAdminManaged) {
+              return (
+                <Card key={provider.id}>
+                  <CardHeader
+                    title={provider.displayName}
+                    subtitle={`${provider.providerType.toUpperCase()} · ${providerModelsCount} platform model(s) · ${provider.baseUrl ?? 'Official API'}`}
+                    icon={<KeyRound className="h-4 w-4" />}
+                    action={<Badge variant="violet">Platform managed</Badge>}
+                  />
+                  <CardBody className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant={provider.isEnabled ? 'success' : 'default'}>
+                        {provider.isEnabled ? provider.connectionStatus : 'Disabled by admin'}
+                      </Badge>
+                      <Badge variant="default">Admin-managed API key</Badge>
+                    </div>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      This provider and its API keys are managed centrally by the AI Controller administrator.
+                      You can use enabled models assigned to your plan, but cannot edit its credentials or provider settings.
+                    </p>
+                    {provider.lastErrorSummary && (
+                      <p className="rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                        {provider.lastErrorSummary}
+                      </p>
+                    )}
+                  </CardBody>
+                </Card>
+              );
+            }
+
             return (
               <Card key={provider.id}>
                 <CardHeader

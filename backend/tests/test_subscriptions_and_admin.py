@@ -54,6 +54,9 @@ def test_trial_creation_anti_repeat_and_utc_expiry_downgrade(client, auth_header
     assert after_body["is_trial"] is False
     assert after_body["is_downgraded_to_free"] is True
     assert after_body["effective_features"]["ai_chat"] is True
+    assert after_body["effective_features"]["phone_control"] is False
+    assert after_body["effective_features"]["file_analysis"] is False
+    assert after_body["effective_features"]["voice_assistant"] is False
     assert after_body["effective_features"]["automations"] is False
     assert after_body["effective_features"]["excel_export"] is False
 
@@ -78,6 +81,56 @@ def test_trial_creation_anti_repeat_and_utc_expiry_downgrade(client, auth_header
     recreated_ent = client.get("/api/v1/me/entitlements", headers=recreated_headers).json()
     assert recreated_ent["is_trial"] is False
     assert recreated_ent["plan"]["slug"] == "free"
+
+
+def test_free_plan_must_keep_chat_and_phone_control_disabled(client, auth_headers_admin):
+    plans = client.get("/api/v1/admin/plans", headers=auth_headers_admin)
+    assert plans.status_code == 200
+    free_plan = next(plan for plan in plans.json() if plan["slug"] == "free")
+
+    disable_chat = client.patch(
+        f"/api/v1/admin/plans/{free_plan['id']}",
+        headers=auth_headers_admin,
+        json={"feature_permissions": {"ai_chat": False}},
+    )
+    assert disable_chat.status_code == 422
+    assert disable_chat.json()["error"]["code"] == "FREE_CHAT_REQUIRED"
+
+    enable_phone_control = client.patch(
+        f"/api/v1/admin/plans/{free_plan['id']}",
+        headers=auth_headers_admin,
+        json={"feature_permissions": {"phone_control": True}},
+    )
+    assert enable_phone_control.status_code == 422
+    assert enable_phone_control.json()["error"]["code"] == "FREE_PHONE_CONTROL_DISABLED"
+
+
+def test_checkout_reference_cannot_disclose_another_users_payment(client, auth_headers_user_a, auth_headers_user_b):
+    client.get("/api/v1/me/entitlements", headers=auth_headers_user_a)
+    client.get("/api/v1/me/entitlements", headers=auth_headers_user_b)
+
+    created = client.post(
+        "/api/v1/payments/checkout",
+        headers=auth_headers_user_a,
+        json={
+            "plan_slug": "pro",
+            "external_payment_id": "shared-payment-reference-001",
+            "provider": "test",
+        },
+    )
+    assert created.status_code == 200
+
+    reused = client.post(
+        "/api/v1/payments/checkout",
+        headers=auth_headers_user_b,
+        json={
+            "plan_slug": "pro",
+            "external_payment_id": "shared-payment-reference-001",
+            "provider": "test",
+        },
+    )
+    assert reused.status_code == 409
+    assert created.json()["payment_id"] not in reused.text
 
 
 def test_payment_webhook_idempotency_and_refund_downgrade(client, auth_headers_user_a, monkeypatch):
@@ -143,6 +196,11 @@ def test_admin_rbac_privacy_suspension_and_emergency_ai_stop(client, auth_header
     # Non-admin blocked from admin endpoints
     assert client.get("/api/v1/admin/dashboard", headers=auth_headers_user_a).status_code == 403
     assert client.get("/api/v1/admin/users", headers=auth_headers_user_a).status_code == 403
+    assert client.get("/api/v1/admin/users/user-b-uuid", headers=auth_headers_user_a).status_code == 403
+    assert client.get("/api/v1/admin/plans", headers=auth_headers_user_a).status_code == 403
+    assert client.get("/api/v1/admin/payments", headers=auth_headers_user_a).status_code == 403
+    assert client.get("/api/v1/admin/analytics", headers=auth_headers_user_a).status_code == 403
+    assert client.get("/api/v1/admin/app-controls", headers=auth_headers_user_a).status_code == 403
 
     # Promote user-a to admin in DB
     with SessionLocal() as db:
@@ -270,3 +328,57 @@ def test_admin_command_center_telemetry_and_broadcast(client, auth_headers_user_
     assert body["providers_monitoring"][0]["has_api_key"] is True
     assert "sk-admin-key-1234" not in cmd.text
     assert len(body["charts"]["labels"]) == 7
+
+
+def test_payment_webhook_must_match_pending_checkout_owner_and_plan(client, auth_headers_user_a, monkeypatch):
+    monkeypatch.setenv("PAYMENT_WEBHOOK_SECRET", "whsec_test_secret_123456")
+    get_settings.cache_clear()
+    client.get("/api/v1/me/entitlements", headers=auth_headers_user_a)
+
+    checkout = client.post(
+        "/api/v1/payments/checkout",
+        headers=auth_headers_user_a,
+        json={
+            "plan_slug": "premium",
+            "external_payment_id": "checkout-bound-reference-001",
+            "provider": "stripe",
+        },
+    )
+    assert checkout.status_code == 200
+    payment_id = checkout.json()["payment_id"]
+
+    mismatched_payload = {
+        "event_type": "payment.succeeded",
+        "external_payment_id": "checkout-bound-reference-001",
+        "user_id": "user-b-uuid",
+        "plan_slug": "premium",
+        "provider": "stripe",
+    }
+    raw = json.dumps(mismatched_payload).encode("utf-8")
+    signature = hmac.new(b"whsec_test_secret_123456", raw, hashlib.sha256).hexdigest()
+    rejected = client.post(
+        "/api/v1/payments/webhook",
+        content=raw,
+        headers={"x-webhook-signature": signature, "Content-Type": "application/json"},
+    )
+    assert rejected.status_code == 409
+    assert client.get("/api/v1/me/entitlements", headers=auth_headers_user_a).json()["plan"]["slug"] == "pro"
+
+    valid_payload = {**mismatched_payload, "user_id": "user-a-uuid"}
+    valid_raw = json.dumps(valid_payload).encode("utf-8")
+    valid_signature = hmac.new(b"whsec_test_secret_123456", valid_raw, hashlib.sha256).hexdigest()
+    accepted = client.post(
+        "/api/v1/payments/webhook",
+        content=valid_raw,
+        headers={"x-webhook-signature": valid_signature, "Content-Type": "application/json"},
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["status"] == "processed"
+    with SessionLocal() as db:
+        from app.models.entities import PaymentRecord
+
+        payment = db.get(PaymentRecord, payment_id)
+        assert payment is not None
+        assert payment.status == "paid"
+        assert payment.user_id == "user-a-uuid"
+

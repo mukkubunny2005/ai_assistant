@@ -46,6 +46,8 @@ class ChatRequestPayload:
     system_instructions: str | None = None
     temperature: float = 0.4
     max_output_tokens: int = 2048
+    # Optional base64 image inputs for providers/models with vision capability.
+    images: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -133,6 +135,7 @@ class BaseAIProviderAdapter(ABC):
 
     provider_type: str
     supports_discovery: bool = True
+    supports_vision: bool = False
 
     @abstractmethod
     async def test_connection(self, api_key: str, model_identifier: str | None = None) -> ProviderTestResult:

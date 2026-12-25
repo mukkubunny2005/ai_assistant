@@ -323,6 +323,44 @@ def test_complete_ai_engine_four_page_and_chat_workflow(client, auth_headers_use
     assert chat_flash.status_code == 200
     assert chat_flash.json()["assistant_message"]["content"] == "[gemini:gemini-2.5-flash] Test flash"
 
+    # A provider's default key may not be authorized for every model. When the
+    # selected model has its own mapped key, chat must use that exact model key.
+    cfg_flash_key_two = client.patch(
+        "/api/v1/settings",
+        headers=auth_headers_user_a,
+        json={
+            "default_provider_id": gemini_id,
+            "default_credential_id": k2["id"],
+            "default_model_id": flash_model["id"],
+        },
+    )
+    assert cfg_flash_key_two.status_code == 200
+    _MultiKeyEngineAdapter.calls.clear()
+    chat_pro_uses_its_mapped_key = client.post(
+        "/api/v1/chat/completions",
+        headers=auth_headers_user_a,
+        json={
+            "conversation_id": chat_conv["id"],
+            "provider_id": gemini_id,
+            "model_id": pro_model["id"],
+            "prompt": "Verify model-specific key",
+        },
+    )
+    assert chat_pro_uses_its_mapped_key.status_code == 200
+    assert ("generate_chat", "AIza-key-one-1111", "gemini-2.5-pro") in _MultiKeyEngineAdapter.calls
+
+    # Restore the original default hierarchy for the remaining assertions.
+    cfg_restore = client.patch(
+        "/api/v1/settings",
+        headers=auth_headers_user_a,
+        json={
+            "default_provider_id": gemini_id,
+            "default_credential_id": k1["id"],
+            "default_model_id": pro_model["id"],
+        },
+    )
+    assert cfg_restore.status_code == 200
+
     # Disable flash model in Model Manager -> user can no longer access it via Chat
     assert client.patch(f"/api/v1/models/{flash_model['id']}", headers=auth_headers_user_a, json={"is_enabled": False}).status_code == 200
     chat_blocked = client.post(

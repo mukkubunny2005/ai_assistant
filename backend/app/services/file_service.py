@@ -13,7 +13,7 @@ import zipfile
 from openpyxl import load_workbook
 from pypdf import PdfReader
 from sqlalchemy.orm import Session
-from app.core.errors import AppError, ConflictError, NotFoundError
+from app.core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
 from app.integrations.base import ChatRequestPayload, call_with_transient_retry
 from app.integrations.registry import get_provider_adapter
 from app.models.entities import (
@@ -325,7 +325,7 @@ async def analyze_uploaded_file(
     if not model.is_enabled:
         raise ConflictError("Selected AI model is disabled.")
 
-    enforce_ai_request_allowed(
+    entitlements = enforce_ai_request_allowed(
         db,
         user_id=user_id,
         email=email,
@@ -334,14 +334,35 @@ async def analyze_uploaded_file(
         model_allowed_plans=model.allowed_plan_slugs,
         streaming=False,
     )
+    if not entitlements.effective_features.get("file_analysis", False):
+        raise ForbiddenError("File analysis is not enabled on your current subscription plan.")
 
     cred, api_key = get_decrypted_key_for_provider(
         db,
         user_id,
         provider,
-        credential_id=settings_row.default_credential_id if settings_row else None,
+        model_id=model.id,
     )
     adapter = get_provider_adapter(provider.provider_type, provider.base_url)
+
+    is_image = file_row.file_ext in {".png", ".jpg", ".jpeg", ".webp"}
+    image_inputs: list[dict[str, str]] = []
+    if is_image:
+        if not file_row.image_b64:
+            raise AppError(
+                "IMAGE_TOO_LARGE_FOR_ANALYSIS",
+                "This image is larger than the supported 2 MB vision-analysis limit. Upload a smaller image.",
+                status_code=422,
+            )
+        if not getattr(adapter, "supports_vision", False) or "vision" not in (model.capabilities or []):
+            raise AppError(
+                "MODEL_DOES_NOT_SUPPORT_VISION",
+                "The selected AI model does not advertise image-understanding capability. Select a vision-capable model.",
+                status_code=422,
+            )
+        image_inputs.append(
+            {"mime_type": file_row.mime_type, "data_b64": file_row.image_b64}
+        )
 
     context_excerpt = (file_row.extracted_text or "")[:24_000]
     combined_prompt = (
@@ -357,6 +378,7 @@ async def analyze_uploaded_file(
         system_instructions=settings_row.system_instructions if settings_row else None,
         temperature=settings_row.temperature if settings_row else 0.3,
         max_output_tokens=min(settings_row.max_output_tokens if settings_row else 2048, model.max_output_limit),
+        images=image_inputs,
     )
     result = await call_with_transient_retry(lambda: adapter.generate_chat(api_key, payload))
 

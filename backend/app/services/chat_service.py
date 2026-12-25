@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 import json
 from sqlalchemy.orm import Session
-from app.core.errors import AppError, ConflictError, NotFoundError
+from app.core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
 from app.integrations.base import ChatRequestPayload, call_with_transient_retry
 from app.integrations.registry import get_provider_adapter
 from app.models.entities import (
@@ -25,6 +25,7 @@ from app.services.subscription_service import (
     enforce_ai_request_allowed,
     extract_token_metrics,
     record_usage_log,
+    resolve_effective_entitlements,
 )
 
 
@@ -212,11 +213,14 @@ async def execute_chat_completion(
         streaming=False,
     )
 
-    cred, api_key = get_decrypted_key_for_provider(db, user_id, provider)
+    cred, api_key = get_decrypted_key_for_provider(db, user_id, provider, model_id=model.id)
 
     clean_attachment_ids = [aid for aid in (attachment_ids or []) if aid]
     attachment_blocks: list[str] = []
     if clean_attachment_ids:
+        entitlements = resolve_effective_entitlements(db, user_id=user_id, email=email)
+        if not entitlements.effective_features.get("file_analysis", False):
+            raise ForbiddenError("File attachments and analysis are not enabled on your current subscription plan.")
         attached_files = (
             db.query(UploadedFile)
             .filter(UploadedFile.user_id == user_id, UploadedFile.id.in_(clean_attachment_ids))
@@ -277,7 +281,8 @@ async def execute_chat_completion(
             fb_model: AIModel = get_accessible_model(db, user_id, settings_row.fallback_model_id)
             if fb_provider.is_enabled and fb_model.is_enabled:
                 fb_cred, fb_key = get_decrypted_key_for_provider(
-                    db, user_id, fb_provider, credential_id=settings_row.fallback_credential_id
+                    db, user_id, fb_provider, credential_id=settings_row.fallback_credential_id,
+                    model_id=fb_model.id,
                 )
                 fb_adapter = get_provider_adapter(fb_provider.provider_type, fb_provider.base_url)
                 fb_payload = ChatRequestPayload(
@@ -358,21 +363,31 @@ async def stream_chat_completion(
     max_output_tokens: int | None = None,
     system_instructions: str | None = None,
 ) -> AsyncIterator[str]:
-    conv = get_owned_conversation(db, user_id, conversation_id)
-    _settings_row, provider, model, temp, max_tok, sys_prompt, turns = _resolve_chat_context(
-        db,
-        user_id=user_id,
-        email=email,
-        user_role=user_role,
-        conversation=conv,
-        provider_id_override=provider_id,
-        model_id_override=model_id,
-        temperature_override=temperature,
-        max_tokens_override=max_output_tokens,
-        system_override=system_instructions,
-        streaming=True,
-    )
-    cred, api_key = get_decrypted_key_for_provider(db, user_id, provider)
+    try:
+        conv = get_owned_conversation(db, user_id, conversation_id)
+        _settings_row, provider, model, temp, max_tok, sys_prompt, turns = _resolve_chat_context(
+            db,
+            user_id=user_id,
+            email=email,
+            user_role=user_role,
+            conversation=conv,
+            provider_id_override=provider_id,
+            model_id_override=model_id,
+            temperature_override=temperature,
+            max_tokens_override=max_output_tokens,
+            system_override=system_instructions,
+            streaming=True,
+        )
+        cred, api_key = get_decrypted_key_for_provider(
+            db, user_id, provider, model_id=model.id
+        )
+        adapter = get_provider_adapter(provider.provider_type, provider.base_url)
+    except AppError as exc:
+        yield f"data: {json.dumps({'error': str(exc)[:300]})}\n\n"
+        return
+    except Exception:
+        yield f"data: {json.dumps({'error': 'Unable to prepare the AI streaming request. Check your AI configuration and try again.'})}\n\n"
+        return
 
     user_msg = ChatMessage(
         user_id=user_id,
@@ -392,8 +407,6 @@ async def stream_chat_completion(
         temperature=temp,
         max_output_tokens=max_tok,
     )
-    adapter = get_provider_adapter(provider.provider_type, provider.base_url)
-
     chunks: list[str] = []
     try:
         async for delta in adapter.stream_chat(api_key, payload):

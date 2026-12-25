@@ -96,6 +96,7 @@ class ModelUpdate(BaseModel):
 class ModelOut(BaseModel):
     id: str
     provider_id: str
+    is_global_admin_managed: bool = False
     model_identifier: str
     display_name: str
     source: str

@@ -32,12 +32,14 @@ function AiConfigForm({
   models,
   accessToken,
   refreshBackendState,
+  entitlements,
 }: {
   initialConfig: AIConfiguration;
   providers: AIProvider[];
   credentials: ApiCredential[];
   models: AIModel[];
   accessToken: string | null;
+  entitlements: import('../types/domain').UserEntitlements | null;
   refreshBackendState: () => Promise<void>;
 }) {
   const { addToast } = useToast();
@@ -48,8 +50,12 @@ function AiConfigForm({
   const defaultKeys = credentials.filter(
     (c) => c.providerId === draft.defaultProviderId && c.isEnabled,
   );
+  const planSlug = entitlements?.plan.slug;
   const defaultModels = models.filter(
-    (m) => m.providerId === draft.defaultProviderId && modelMatchesKey(m, draft.defaultCredentialId),
+    (m) =>
+      m.providerId === draft.defaultProviderId &&
+      modelMatchesKey(m, draft.defaultCredentialId) &&
+      (!planSlug || m.allowedPlanSlugs.includes(planSlug)),
   );
 
   const fallbackKeys = credentials.filter(
@@ -58,7 +64,8 @@ function AiConfigForm({
   const fallbackModels = models.filter(
     (m) =>
       (!draft.fallbackProviderId || m.providerId === draft.fallbackProviderId) &&
-      modelMatchesKey(m, draft.fallbackCredentialId),
+      modelMatchesKey(m, draft.fallbackCredentialId) &&
+      (!planSlug || m.allowedPlanSlugs.includes(planSlug)),
   );
 
   const selectedModel = models.find((m) => m.id === draft.defaultModelId);
@@ -169,7 +176,10 @@ function AiConfigForm({
                   const provId = e.target.value;
                   const firstKey = credentials.find((c) => c.providerId === provId && c.isEnabled);
                   const firstModel = models.find(
-                    (m) => m.providerId === provId && modelMatchesKey(m, firstKey?.id ?? null),
+                    (m) =>
+                      m.providerId === provId &&
+                      modelMatchesKey(m, firstKey?.id ?? null) &&
+                      (!planSlug || m.allowedPlanSlugs.includes(planSlug)),
                   );
                   setDraft((prev) => ({
                     ...prev,
@@ -194,7 +204,10 @@ function AiConfigForm({
                 onChange={(e) => {
                   const credId = e.target.value || null;
                   const firstModel = models.find(
-                    (m) => m.providerId === draft.defaultProviderId && modelMatchesKey(m, credId),
+                    (m) =>
+                      m.providerId === draft.defaultProviderId &&
+                      modelMatchesKey(m, credId) &&
+                      (!planSlug || m.allowedPlanSlugs.includes(planSlug)),
                   );
                   setDraft((prev) => ({
                     ...prev,
@@ -253,7 +266,10 @@ function AiConfigForm({
                     : null;
                   const fbMod = provId
                     ? models.find(
-                        (m) => m.providerId === provId && modelMatchesKey(m, fbKey?.id ?? null),
+                        (m) =>
+                          m.providerId === provId &&
+                          modelMatchesKey(m, fbKey?.id ?? null) &&
+                          (!planSlug || m.allowedPlanSlugs.includes(planSlug)),
                       )
                     : null;
                   setDraft((prev) => ({
@@ -394,8 +410,16 @@ function AiConfigForm({
 }
 
 export function AiConfigPage() {
-  const { aiConfig, providers, credentials, models, isLoadingData, accessToken, refreshBackendState } =
-    useAppState();
+  const {
+    aiConfig,
+    providers,
+    credentials,
+    models,
+    entitlements,
+    isLoadingData,
+    accessToken,
+    refreshBackendState,
+  } = useAppState();
 
   if (isLoadingData) {
     return <LoadingState label="Loading AI configuration..." />;
@@ -410,6 +434,7 @@ export function AiConfigPage() {
       models={models}
       accessToken={accessToken}
       refreshBackendState={refreshBackendState}
+      entitlements={entitlements}
     />
   );
 }

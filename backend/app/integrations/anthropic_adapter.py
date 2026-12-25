@@ -23,6 +23,7 @@ class AnthropicAdapter(BaseAIProviderAdapter):
 
     provider_type = "anthropic"
     supports_discovery = True
+    supports_vision = True
 
     def _headers(self, api_key: str) -> dict[str, str]:
         return {
@@ -32,11 +33,25 @@ class AnthropicAdapter(BaseAIProviderAdapter):
         }
 
     def _build_body(self, payload: ChatRequestPayload, stream: bool = False) -> dict:
-        messages = [
-            {"role": m["role"], "content": m["content"]}
-            for m in payload.messages
-            if m["role"] in {"user", "assistant"}
-        ]
+        messages = []
+        for index, message in enumerate(payload.messages):
+            if message["role"] not in {"user", "assistant"}:
+                continue
+            content: str | list[dict] = message["content"]
+            if message["role"] == "user" and index == len(payload.messages) - 1 and payload.images:
+                content = [{"type": "text", "text": message["content"]}]
+                content.extend(
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": image["mime_type"],
+                            "data": image["data_b64"],
+                        },
+                    }
+                    for image in payload.images
+                )
+            messages.append({"role": message["role"], "content": content})
         body: dict = {
             "model": payload.model_identifier,
             "messages": messages,

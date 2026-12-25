@@ -10,6 +10,7 @@ import {
   ErrorBanner,
   Input,
   LoadingState,
+  Modal,
   Select,
   Switch,
   type TableColumn,
@@ -17,6 +18,15 @@ import {
 import { useAppState } from '../../contexts/appStateStore';
 import { useToast } from '../../contexts/toastStore';
 import { apiClient, ApiClientError } from '../../services/apiClient';
+
+interface AdminCredentialRow {
+  id: string;
+  label: string;
+  key_prefix: string;
+  key_last4: string;
+  is_enabled: boolean;
+  validation_status: string;
+}
 
 interface AdminProviderRow {
   id: string;
@@ -28,6 +38,7 @@ interface AdminProviderRow {
   allowed_plan_slugs: string[];
   connection_status: string;
   last_error_summary: string | null;
+  credentials: AdminCredentialRow[];
 }
 
 interface AdminModelRow {
@@ -35,9 +46,15 @@ interface AdminModelRow {
   provider_id: string;
   model_identifier: string;
   display_name: string;
+  capabilities: string[];
+  context_window: number;
+  max_output_limit: number;
   is_enabled: boolean;
   is_default: boolean;
+  last_tested_at: string | null;
+  last_error_summary: string | null;
   allowed_plan_slugs: string[];
+  api_keys: Array<{ id: string; label: string; key_last4: string; validation_status: string }>;
 }
 
 interface AdminProvidersResponse {
@@ -60,6 +77,13 @@ export function AdminProvidersPage() {
   const [apiKey, setApiKey] = useState('');
   const [planAccessPreset, setPlanAccessPreset] = useState('all');
   const [creating, setCreating] = useState(false);
+  const [credentialProvider, setCredentialProvider] = useState<AdminProviderRow | null>(null);
+  const [credentialToRotate, setCredentialToRotate] = useState<AdminCredentialRow | null>(null);
+  const [credentialToDelete, setCredentialToDelete] = useState<{ providerId: string; credential: AdminCredentialRow } | null>(null);
+  const [credentialLabel, setCredentialLabel] = useState('Platform API Key');
+  const [credentialValue, setCredentialValue] = useState('');
+  const [savingCredential, setSavingCredential] = useState(false);
+  const [selectedCredentialByProvider, setSelectedCredentialByProvider] = useState<Record<string, string>>({});
 
   const loadProviders = useCallback(async () => {
     if (!accessToken) return;
@@ -138,11 +162,92 @@ export function AdminProvidersPage() {
     }
   };
 
-  const handleTestProvider = async (providerId: string) => {
+  const handleAddCredential = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!accessToken || !credentialProvider || !credentialValue.trim()) return;
+    setSavingCredential(true);
+    try {
+      const payload = { label: credentialLabel.trim() || 'Platform API Key', api_key: credentialValue.trim() };
+      if (credentialToRotate) {
+        await apiClient.patch(
+          `/admin/providers/${credentialProvider.id}/credentials/${credentialToRotate.id}`,
+          payload,
+          accessToken,
+        );
+      } else {
+        await apiClient.post(
+          `/admin/providers/${credentialProvider.id}/credentials`,
+          payload,
+          accessToken,
+        );
+      }
+      addToast({
+        title: credentialToRotate ? 'API key rotated' : 'API key added securely',
+        description: 'The secret is encrypted and its previous model access must be re-tested.',
+        type: 'success',
+      });
+      setCredentialProvider(null);
+      setCredentialToRotate(null);
+      setCredentialValue('');
+      await loadProviders();
+    } catch (err) {
+      addToast({
+        title: 'Could not add API key',
+        description: err instanceof ApiClientError ? err.message : 'Request failed.',
+        type: 'error',
+      });
+    } finally {
+      setSavingCredential(false);
+    }
+  };
+
+  const handleToggleCredential = async (
+    providerId: string,
+    credential: AdminCredentialRow,
+    isEnabled: boolean,
+  ) => {
+    if (!accessToken) return;
+    try {
+      await apiClient.patch(
+        `/admin/providers/${providerId}/credentials/${credential.id}`,
+        { is_enabled: isEnabled },
+        accessToken,
+      );
+      addToast({ title: isEnabled ? 'API key enabled' : 'API key disabled', type: 'success' });
+      await loadProviders();
+    } catch (err) {
+      addToast({
+        title: 'API key update failed',
+        description: err instanceof ApiClientError ? err.message : 'Request failed.',
+        type: 'error',
+      });
+    }
+  };
+
+  const handleDeleteCredential = async () => {
+    if (!accessToken || !credentialToDelete) return;
+    try {
+      await apiClient.del(
+        `/admin/providers/${credentialToDelete.providerId}/credentials/${credentialToDelete.credential.id}`,
+        accessToken,
+      );
+      addToast({ title: 'API key deleted', type: 'warning' });
+      setCredentialToDelete(null);
+      await loadProviders();
+    } catch (err) {
+      addToast({
+        title: 'API key deletion failed',
+        description: err instanceof ApiClientError ? err.message : 'Request failed.',
+        type: 'error',
+      });
+    }
+  };
+
+  const handleTestProvider = async (providerId: string, credentialId?: string) => {
     if (!accessToken) return;
     try {
       const res = await apiClient.post<{ status: string; summary: string }>(
-        `/providers/${providerId}/test`,
+        `/admin/providers/${providerId}/test${credentialId ? `?credential_id=${encodeURIComponent(credentialId)}` : ''}`,
         {},
         accessToken,
       );
@@ -161,16 +266,39 @@ export function AdminProvidersPage() {
     }
   };
 
-  const handleDiscoverModels = async (providerId: string) => {
+  const handleDiscoverModels = async (providerId: string, credentialId?: string) => {
     if (!accessToken) return;
     try {
-      const res = await apiClient.post<{ discovered: number }>(`/providers/${providerId}/models/discover`, {}, accessToken);
+      const res = await apiClient.post<{ discovered: number }>(`/admin/providers/${providerId}/models/discover${credentialId ? `?credential_id=${encodeURIComponent(credentialId)}` : ''}`, {}, accessToken);
       addToast({ title: `Synced ${res.discovered} model(s)`, type: 'success' });
       await loadProviders();
     } catch (err) {
       addToast({
         title: 'Model discovery failed',
         description: err instanceof ApiClientError ? err.message : 'Failed to fetch models.',
+        type: 'error',
+      });
+    }
+  };
+
+  const handleTestModel = async (model: AdminModelRow) => {
+    if (!accessToken) return;
+    try {
+      const res = await apiClient.post<{ status: string; summary: string; latency_ms?: number }>(
+        `/admin/models/${model.id}/test`,
+        {},
+        accessToken,
+      );
+      addToast({
+        title: `Model test: ${res.status}`,
+        description: res.latency_ms ? `${res.summary} (${res.latency_ms} ms)` : res.summary,
+        type: res.status === 'success' ? 'success' : 'error',
+      });
+      await loadProviders();
+    } catch (err) {
+      addToast({
+        title: 'Model test failed',
+        description: err instanceof ApiClientError ? err.message : 'Could not test this model.',
         type: 'error',
       });
     }
@@ -229,6 +357,50 @@ export function AdminProvidersPage() {
       ),
     },
     {
+      key: 'credentials',
+      header: 'API Keys',
+      render: (row) => (
+        <div className="space-y-1">
+          {(row.credentials ?? []).length === 0 ? (
+            <span className="text-xs text-[var(--text-muted)]">No key configured</span>
+          ) : (
+            row.credentials.map((credential) => (
+              <div key={credential.id} className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span>{credential.label}</span>
+                <span className="font-mono text-[var(--text-muted)]">••{credential.key_last4}</span>
+                <Badge variant={credential.is_enabled && credential.validation_status === 'valid' ? 'success' : 'warning'}>
+                  {credential.is_enabled ? credential.validation_status : 'disabled'}
+                </Badge>
+                <Switch
+                  checked={credential.is_enabled}
+                  onChange={(enabled) => void handleToggleCredential(row.id, credential, enabled)}
+                />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setCredentialProvider(row);
+                    setCredentialToRotate(credential);
+                    setCredentialLabel(credential.label);
+                    setCredentialValue('');
+                  }}
+                >
+                  Rotate
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setCredentialToDelete({ providerId: row.id, credential })}
+                >
+                  Delete
+                </Button>
+              </div>
+            ))
+          )}
+        </div>
+      ),
+    },
+    {
       key: 'scope',
       header: 'Scope',
       render: (row) => (
@@ -240,26 +412,66 @@ export function AdminProvidersPage() {
     {
       key: 'actions',
       header: 'Actions',
-      render: (row) => (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            icon={<FlaskConical className="h-3.5 w-3.5" />}
-            onClick={() => void handleTestProvider(row.id)}
-          >
-            Test Key
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={<Sparkles className="h-3.5 w-3.5" />}
-            onClick={() => void handleDiscoverModels(row.id)}
-          >
-            Discover Models
-          </Button>
-        </div>
-      ),
+      render: (row) => {
+        const enabledCredentials = row.credentials.filter((credential) => credential.is_enabled);
+        const configuredCredentialId = selectedCredentialByProvider[row.id];
+        const selectedCredentialId = enabledCredentials.some(
+          (credential) => credential.id === configuredCredentialId,
+        )
+          ? configuredCredentialId
+          : enabledCredentials[0]?.id ?? '';
+        return (
+          <div className="flex min-w-[240px] flex-col gap-2">
+            <Select
+              value={selectedCredentialId}
+              onChange={(e) => setSelectedCredentialByProvider((prev) => ({ ...prev, [row.id]: e.target.value }))}
+            >
+              {enabledCredentials.length === 0 ? (
+                <option value="">No enabled API key</option>
+              ) : (
+                enabledCredentials.map((credential) => (
+                  <option key={credential.id} value={credential.id}>
+                    {credential.label} (••{credential.key_last4})
+                  </option>
+                ))
+              )}
+            </Select>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<Plus className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  setCredentialProvider(row);
+                  setCredentialToRotate(null);
+                  setCredentialLabel('Platform API Key');
+                  setCredentialValue('');
+                }}
+              >
+                Add Key
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!selectedCredentialId}
+                icon={<FlaskConical className="h-3.5 w-3.5" />}
+                onClick={() => void handleTestProvider(row.id, selectedCredentialId)}
+              >
+                Test Key
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!selectedCredentialId}
+                icon={<Sparkles className="h-3.5 w-3.5" />}
+                onClick={() => void handleDiscoverModels(row.id, selectedCredentialId)}
+              >
+                Discover Models
+              </Button>
+            </div>
+          </div>
+        );
+      },
     },
   ];
 
@@ -271,6 +483,34 @@ export function AdminProvidersPage() {
         <div>
           <p className="font-medium text-[var(--text-primary)]">{row.display_name}</p>
           <p className="font-mono text-xs text-[var(--text-muted)]">{row.model_identifier}</p>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            Context: {row.context_window.toLocaleString()} · Max output: {row.max_output_limit.toLocaleString()}
+          </p>
+          <div className="mt-1 flex flex-wrap gap-1">
+            {row.capabilities.map((capability) => (
+              <Badge key={capability} variant="default">{capability}</Badge>
+            ))}
+          </div>
+          {row.last_error_summary && (
+            <p className="mt-1 text-[11px] text-rose-400">{row.last_error_summary}</p>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'api_keys',
+      header: 'Mapped API Key(s)',
+      render: (row) => (
+        <div className="space-y-1">
+          {(row.api_keys ?? []).length === 0 ? (
+            <span className="text-xs text-[var(--text-muted)]">No mapped key</span>
+          ) : (
+            row.api_keys.map((key) => (
+              <div key={key.id} className="text-xs">
+                {key.label} <span className="font-mono text-[var(--text-muted)]">••{key.key_last4}</span>
+              </div>
+            ))
+          )}
         </div>
       ),
     },
@@ -282,6 +522,15 @@ export function AdminProvidersPage() {
           checked={row.is_enabled}
           onChange={(checked) => void updateModelAccess(row, { is_enabled: checked })}
         />
+      ),
+    },
+    {
+      key: 'test',
+      header: 'Live Test',
+      render: (row) => (
+        <Button size="sm" variant="secondary" onClick={() => void handleTestModel(row)}>
+          Test Model
+        </Button>
       ),
     },
     {
@@ -423,6 +672,52 @@ export function AdminProvidersPage() {
           />
         </CardBody>
       </Card>
+      <Modal
+        open={Boolean(credentialProvider)}
+        onClose={() => setCredentialProvider(null)}
+        title={credentialProvider ? `${credentialToRotate ? 'Rotate' : 'Add'} API Key · ${credentialProvider.display_name}` : 'Add API Key'}
+        subtitle="The key is encrypted on the backend. Its plaintext is never returned."
+      >
+        <form onSubmit={(e) => void handleAddCredential(e)} className="space-y-3">
+          <Input
+            label="Key Label"
+            value={credentialLabel}
+            onChange={(e) => setCredentialLabel(e.target.value)}
+            required
+          />
+          <Input
+            label="API Key"
+            type="password"
+            value={credentialValue}
+            onChange={(e) => setCredentialValue(e.target.value)}
+            placeholder="Paste provider API key"
+            required
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" type="button" onClick={() => setCredentialProvider(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={savingCredential}>
+              {credentialToRotate ? 'Rotate Encrypted Key' : 'Save Encrypted Key'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+      <Modal
+        open={Boolean(credentialToDelete)}
+        onClose={() => setCredentialToDelete(null)}
+        title="Delete API Key?"
+        subtitle="This removes the encrypted key and its model access mappings. This action cannot be undone."
+      >
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => setCredentialToDelete(null)}>
+            Cancel
+          </Button>
+          <Button variant="danger" onClick={() => void handleDeleteCredential()}>
+            Delete API Key
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }

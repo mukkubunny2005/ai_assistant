@@ -101,9 +101,108 @@ def get_decrypted_key_for_provider(
     user_id: str,
     provider: AIProvider,
     credential_id: str | None = None,
+    model_id: str | None = None,
 ) -> tuple[ApiCredential, str]:
-    """Decrypt exact credential when credential_id is supplied, else configured/latest enabled key."""
+    """Resolve an enabled credential for this provider and, when supplied, this exact model.
+
+    Model access mappings are authoritative. A user's default key is preferred only when
+    it is explicitly mapped to the selected model; otherwise a mapped key for that model
+    is selected. Global admin-managed providers use the admin-owned credential records.
+    """
     owner_id = provider.user_id if provider.is_global_admin_managed else user_id
+
+    if model_id:
+        model = (
+            db.query(AIModel)
+            .filter(
+                AIModel.id == model_id,
+                AIModel.provider_id == provider.id,
+                or_(
+                    AIModel.user_id == user_id,
+                    AIProvider.is_global_admin_managed.is_(True),
+                ),
+            )
+            .join(AIProvider, AIModel.provider_id == AIProvider.id)
+            .first()
+        )
+        if model is None:
+            raise NotFoundError("Selected model does not belong to this provider.")
+
+        accessible_ids = {
+            row[0]
+            for row in (
+                db.query(ApiKeyModelAccess.credential_id)
+                .join(ApiCredential, ApiKeyModelAccess.credential_id == ApiCredential.id)
+                .filter(
+                    ApiKeyModelAccess.model_id == model.id,
+                    ApiKeyModelAccess.is_accessible.is_(True),
+                    ApiCredential.user_id == owner_id,
+                    ApiCredential.provider_id == provider.id,
+                    ApiCredential.is_enabled.is_(True),
+                )
+                .all()
+            )
+        }
+        if model.discovered_by_credential_id:
+            # Older model records may predate the access-mapping table. Only use
+            # this legacy fallback when no explicit mapping row exists at all.
+            legacy_mapping = (
+                db.query(ApiKeyModelAccess.id)
+                .filter(
+                    ApiKeyModelAccess.credential_id == model.discovered_by_credential_id,
+                    ApiKeyModelAccess.model_id == model.id,
+                )
+                .first()
+            )
+            if legacy_mapping is None:
+                discovered = (
+                    db.query(ApiCredential.id)
+                    .filter(
+                        ApiCredential.id == model.discovered_by_credential_id,
+                        ApiCredential.user_id == owner_id,
+                        ApiCredential.provider_id == provider.id,
+                        ApiCredential.is_enabled.is_(True),
+                    )
+                    .scalar()
+                )
+                if discovered:
+                    accessible_ids.add(discovered)
+
+        if credential_id:
+            if credential_id not in accessible_ids:
+                raise ConflictError("Selected API key is not enabled or is not authorized for this model.")
+            selected_id = credential_id
+        else:
+            settings_row = db.query(AppSetting).filter(AppSetting.user_id == user_id).first()
+            preferred_id = settings_row.default_credential_id if settings_row else None
+            if preferred_id in accessible_ids:
+                selected_id = preferred_id
+            elif model.discovered_by_credential_id in accessible_ids:
+                selected_id = model.discovered_by_credential_id
+            elif accessible_ids:
+                selected_id = (
+                    db.query(ApiCredential.id)
+                    .filter(ApiCredential.id.in_(accessible_ids))
+                    .order_by(ApiCredential.created_at.desc())
+                    .first()
+                )[0]
+            else:
+                raise ConflictError("No enabled API key is linked to the selected model.")
+
+        cred = (
+            db.query(ApiCredential)
+            .filter(
+                ApiCredential.id == selected_id,
+                ApiCredential.user_id == owner_id,
+                ApiCredential.provider_id == provider.id,
+                ApiCredential.is_enabled.is_(True),
+            )
+            .first()
+        )
+        if cred is None:
+            raise ConflictError("The API key linked to this model is unavailable or disabled.")
+        plaintext = decrypt_api_key(cred.encrypted_key, cred.nonce, owner_id, provider.id)
+        return cred, plaintext
 
     if credential_id:
         cred = (
@@ -122,7 +221,6 @@ def get_decrypted_key_for_provider(
         plaintext = decrypt_api_key(cred.encrypted_key, cred.nonce, owner_id, provider.id)
         return cred, plaintext
 
-    # Check user's configured default credential if it belongs to this provider and is enabled
     settings_row = db.query(AppSetting).filter(AppSetting.user_id == user_id).first()
     if settings_row and settings_row.default_credential_id:
         configured = (
@@ -156,10 +254,20 @@ def get_decrypted_key_for_provider(
     plaintext = decrypt_api_key(cred.encrypted_key, cred.nonce, owner_id, provider.id)
     return cred, plaintext
 
-
 def serialize_models_with_access(db: Session, models: list[AIModel]) -> list[dict]:
     """Attach per-credential accessibility IDs from api_key_model_access without extra N+1 queries."""
     model_ids = [m.id for m in models]
+    provider_ids = {m.provider_id for m in models}
+    global_provider_map = {
+        provider_id: is_global
+        for provider_id, is_global in (
+            db.query(AIProvider.id, AIProvider.is_global_admin_managed)
+            .filter(AIProvider.id.in_(provider_ids))
+            .all()
+            if provider_ids
+            else []
+        )
+    }
     access_map: dict[str, list[str]] = {mid: [] for mid in model_ids}
     if model_ids:
         rows = (
@@ -175,13 +283,15 @@ def serialize_models_with_access(db: Session, models: list[AIModel]) -> list[dic
 
     result: list[dict] = []
     for m in models:
-        cred_ids = access_map.get(m.id, [])
-        if not cred_ids and m.discovered_by_credential_id:
+        is_global = bool(global_provider_map.get(m.provider_id, False))
+        cred_ids = [] if is_global else access_map.get(m.id, [])
+        if not is_global and not cred_ids and m.discovered_by_credential_id:
             cred_ids = [m.discovered_by_credential_id]
         result.append(
             {
                 "id": m.id,
                 "provider_id": m.provider_id,
+                "is_global_admin_managed": is_global,
                 "model_identifier": m.model_identifier,
                 "display_name": m.display_name,
                 "source": m.source,
@@ -192,7 +302,7 @@ def serialize_models_with_access(db: Session, models: list[AIModel]) -> list[dic
                 "is_enabled": m.is_enabled,
                 "is_default": m.is_default,
                 "is_fallback": m.is_fallback,
-                "discovered_by_credential_id": m.discovered_by_credential_id,
+                "discovered_by_credential_id": None if is_global else m.discovered_by_credential_id,
                 "last_discovered_at": m.last_discovered_at,
                 "last_tested_at": m.last_tested_at,
                 "last_error_summary": m.last_error_summary,
@@ -313,10 +423,11 @@ async def run_provider_connection_test(
     provider_id: str,
     credential_id: str | None = None,
     model_identifier: str | None = None,
+    model_id: str | None = None,
 ) -> ProviderTestLog:
     provider = get_owned_provider(db, user_id, provider_id)
     cred, api_key = get_decrypted_key_for_provider(
-        db, user_id, provider, credential_id=credential_id
+        db, user_id, provider, credential_id=credential_id, model_id=model_id
     )
     adapter = get_provider_adapter(provider.provider_type, provider.base_url)
 

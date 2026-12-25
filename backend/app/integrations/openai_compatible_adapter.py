@@ -42,6 +42,7 @@ class OpenAICompatibleAdapter(BaseAIProviderAdapter):
             raise ValueError(f"Provider '{provider_type}' requires a valid base_url.")
         self.base_url = resolved.rstrip("/")
         self.supports_discovery = provider_type not in _NO_DISCOVERY_PROVIDERS
+        self.supports_vision = True
 
     def _headers(self, api_key: str) -> dict[str, str]:
         return {
@@ -49,11 +50,24 @@ class OpenAICompatibleAdapter(BaseAIProviderAdapter):
             "Content-Type": "application/json",
         }
 
-    def _build_messages(self, payload: ChatRequestPayload) -> list[dict[str, str]]:
-        msgs: list[dict[str, str]] = []
+    def _build_messages(self, payload: ChatRequestPayload) -> list[dict]:
+        msgs: list[dict] = []
         if payload.system_instructions:
             msgs.append({"role": "system", "content": payload.system_instructions})
-        msgs.extend(payload.messages)
+        for index, message in enumerate(payload.messages):
+            content: str | list[dict] = message["content"]
+            if message["role"] == "user" and index == len(payload.messages) - 1 and payload.images:
+                content = [{"type": "text", "text": message["content"]}]
+                content.extend(
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:{image['mime_type']};base64,{image['data_b64']}"
+                        },
+                    }
+                    for image in payload.images
+                )
+            msgs.append({"role": message["role"], "content": content})
         return msgs
 
     async def test_connection(self, api_key: str, model_identifier: str | None = None) -> ProviderTestResult:
@@ -181,11 +195,23 @@ class OpenAICompatibleAdapter(BaseAIProviderAdapter):
                 model_id = str(item.get("id"))
                 display = str(item.get("display_name") or item.get("name") or model_id)
                 ctx = int(item.get("context_length") or item.get("context_window") or 32768)
+                normalized_id = model_id.lower()
+                capabilities = ["chat", "streaming"]
+                if (
+                    "vision" in normalized_id
+                    or "llava" in normalized_id
+                    or "pixtral" in normalized_id
+                    or (
+                        self.provider_type == "openai"
+                        and any(token in normalized_id for token in ("gpt-4o", "gpt-4.1", "gpt-4.5", "o1", "o3", "o4"))
+                    )
+                ):
+                    capabilities.append("vision")
                 models.append(
                     DiscoveredModelInfo(
                         model_identifier=model_id,
                         display_name=display,
-                        capabilities=["chat", "streaming"],
+                        capabilities=capabilities,
                         context_window=ctx,
                     )
                 )

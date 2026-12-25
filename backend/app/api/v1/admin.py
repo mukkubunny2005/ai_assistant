@@ -7,12 +7,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.core.errors import AppError, NotFoundError
+from app.core.crypto import encrypt_api_key
 from app.core.rate_limit import enforce_rate_limit
 from app.core.security import AuthenticatedUser, invalidate_user_cache, require_admin
 from app.db.session import get_db, seed_platform_defaults
 from app.models.entities import (
     AIModel,
     AIProvider,
+    ApiCredential,
+    ApiKeyModelAccess,
     AdminAuditLog,
     GlobalAppControl,
     NotificationItem,
@@ -23,8 +26,15 @@ from app.models.entities import (
     UsageLog,
     UserSubscription,
 )
+from app.schemas.ai import CredentialOut
 from app.services.admin_command_service import build_command_center_telemetry
-from app.services.provider_service import create_provider, upsert_credential
+from app.services.provider_service import (
+    create_provider,
+    discover_provider_models,
+    run_provider_connection_test,
+    serialize_models_with_access,
+    upsert_credential,
+)
 from app.services.subscription_service import (
     activate_paid_subscription,
     get_plan_by_slug,
@@ -67,6 +77,7 @@ class PlanUpdateRequest(BaseModel):
     name: str | None = None
     description: str | None = None
     price_cents: int | None = Field(default=None, ge=0)
+    currency: str | None = Field(default=None, min_length=3, max_length=8)
     billing_period: str | None = None
     daily_ai_requests_limit: int | None = Field(default=None, ge=0)
     monthly_ai_requests_limit: int | None = Field(default=None, ge=0)
@@ -156,7 +167,10 @@ def broadcast_system_notification(
 
 
 @router.get("/dashboard")
-def get_admin_dashboard(db: Session = Depends(get_db)):
+def get_admin_dashboard(
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     seed_platform_defaults(db)
     now = datetime.now(timezone.utc)
     profiles = db.query(Profile).all()
@@ -277,6 +291,7 @@ def list_users(
     sort_by: str = "created_at",
     page: int = 1,
     page_size: int = 20,
+    admin: AuthenticatedUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Search, filter, sort, and paginate users without exposing private conversations or memories."""
@@ -373,7 +388,11 @@ def list_users(
 
 
 @router.get("/users/{user_id}")
-def get_user_detail(user_id: str, db: Session = Depends(get_db)):
+def get_user_detail(
+    user_id: str,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     """Return user profile, subscription, and usage summary while excluding private chats/memories."""
     profile = db.get(Profile, user_id)
     if profile is None:
@@ -532,7 +551,10 @@ def admin_assign_or_extend_subscription(
 
 # --- Plans & Payments ---
 @router.get("/plans")
-def admin_list_plans(db: Session = Depends(get_db)):
+def admin_list_plans(
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     seed_platform_defaults(db)
     plans = db.query(SubscriptionPlan).order_by(SubscriptionPlan.sort_order.asc()).all()
     return [
@@ -603,6 +625,20 @@ def admin_update_plan(
     for field, value in body.model_dump(exclude_unset=True).items():
         if plan.slug == "free" and field == "is_active" and value is False:
             raise AppError("FREE_PLAN_REQUIRED", "Free Plan must remain available.", status_code=422)
+        if plan.slug == "free" and field == "feature_permissions":
+            merged_permissions = {**(plan.feature_permissions or {}), **(value or {})}
+            if merged_permissions.get("ai_chat") is False:
+                raise AppError(
+                    "FREE_CHAT_REQUIRED",
+                    "The Free Plan must keep normal AI chat enabled so users can continue chatting after expiry.",
+                    status_code=422,
+                )
+            if merged_permissions.get("phone_control") is True:
+                raise AppError(
+                    "FREE_PHONE_CONTROL_DISABLED",
+                    "Phone-control actions cannot be enabled on the Free Plan.",
+                    status_code=422,
+                )
         setattr(plan, field, value)
     db.commit()
     db.refresh(plan)
@@ -619,7 +655,10 @@ def admin_update_plan(
 
 
 @router.get("/payments")
-def admin_list_payments(db: Session = Depends(get_db)):
+def admin_list_payments(
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     rows = db.query(PaymentRecord).order_by(PaymentRecord.created_at.desc()).limit(100).all()
     return [
         {
@@ -668,10 +707,65 @@ def admin_refund_payment(
 
 # --- Admin Global AI Providers & Plan-Based Models ---
 @router.get("/providers")
-def admin_list_providers(db: Session = Depends(get_db)):
-    providers = db.query(AIProvider).order_by(AIProvider.created_at.desc()).all()
-    models = db.query(AIModel).all()
-    test_errors = db.query(ProviderTestLog).filter(ProviderTestLog.status == "failed").count()
+def admin_list_providers(
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    providers = (
+        db.query(AIProvider)
+        .filter(AIProvider.is_global_admin_managed.is_(True))
+        .order_by(AIProvider.created_at.desc())
+        .all()
+    )
+    provider_ids = [provider.id for provider in providers]
+    models = (
+        db.query(AIModel).filter(AIModel.provider_id.in_(provider_ids)).all()
+        if provider_ids
+        else []
+    )
+    credentials = (
+        db.query(ApiCredential)
+        .filter(
+            ApiCredential.user_id == admin.user_id,
+            ApiCredential.provider_id.in_(provider_ids),
+        )
+        .order_by(ApiCredential.created_at.desc())
+        .all()
+        if provider_ids
+        else []
+    )
+    credential_map = {credential.id: credential for credential in credentials}
+    model_ids = [model.id for model in models]
+    model_key_map: dict[str, list[dict]] = {model_id: [] for model_id in model_ids}
+    if model_ids:
+        for access in (
+            db.query(ApiKeyModelAccess)
+            .filter(
+                ApiKeyModelAccess.model_id.in_(model_ids),
+                ApiKeyModelAccess.is_accessible.is_(True),
+            )
+            .all()
+        ):
+            credential = credential_map.get(access.credential_id)
+            if credential:
+                model_key_map.setdefault(access.model_id, []).append(
+                    {
+                        "id": credential.id,
+                        "label": credential.label,
+                        "key_last4": credential.key_last4,
+                        "validation_status": credential.validation_status,
+                    }
+                )
+    test_errors = (
+        db.query(ProviderTestLog)
+        .filter(
+            ProviderTestLog.status == "failed",
+            ProviderTestLog.provider_id.in_(provider_ids),
+        )
+        .count()
+        if provider_ids
+        else 0
+    )
     return {
         "providers": [
             {
@@ -684,6 +778,11 @@ def admin_list_providers(db: Session = Depends(get_db)):
                 "allowed_plan_slugs": p.allowed_plan_slugs,
                 "connection_status": p.connection_status,
                 "last_error_summary": p.last_error_summary,
+                "credentials": [
+                    CredentialOut.model_validate(credential).model_dump()
+                    for credential in credentials
+                    if credential.provider_id == p.id
+                ],
             }
             for p in providers
         ],
@@ -693,9 +792,15 @@ def admin_list_providers(db: Session = Depends(get_db)):
                 "provider_id": m.provider_id,
                 "model_identifier": m.model_identifier,
                 "display_name": m.display_name,
+                "capabilities": m.capabilities,
+                "context_window": m.context_window,
+                "max_output_limit": m.max_output_limit,
                 "is_enabled": m.is_enabled,
                 "is_default": m.is_default,
+                "last_tested_at": m.last_tested_at,
+                "last_error_summary": m.last_error_summary,
                 "allowed_plan_slugs": m.allowed_plan_slugs,
+                "api_keys": model_key_map.get(m.id, []),
             }
             for m in models
         ],
@@ -740,9 +845,153 @@ def admin_create_global_provider(
     return {"id": provider.id, "display_name": provider.display_name}
 
 
+class AdminGlobalCredentialCreate(BaseModel):
+    label: str = Field(default="Platform API Key", min_length=1, max_length=120)
+    api_key: str = Field(min_length=8, max_length=512)
+
+
+class AdminGlobalCredentialUpdate(BaseModel):
+    label: str | None = Field(default=None, min_length=1, max_length=120)
+    api_key: str | None = Field(default=None, min_length=8, max_length=512)
+    is_enabled: bool | None = None
+
+
 class AdminProviderUpdateRequest(BaseModel):
     is_enabled: bool | None = None
     allowed_plan_slugs: list[str] | None = None
+
+
+@router.post("/providers/{provider_id}/credentials", status_code=status.HTTP_201_CREATED)
+def admin_add_global_provider_credential(
+    provider_id: str,
+    body: AdminGlobalCredentialCreate,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    provider = db.get(AIProvider, provider_id)
+    if provider is None or not provider.is_global_admin_managed or provider.user_id != admin.user_id:
+        raise NotFoundError("Global AI provider not found.")
+    credential = upsert_credential(
+        db,
+        user_id=admin.user_id,
+        provider_id=provider.id,
+        label=body.label,
+        raw_api_key=body.api_key,
+    )
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="ADMIN_GLOBAL_PROVIDER_CREDENTIAL_ADDED",
+        target_type="api_credentials",
+        target_id=credential.id,
+        details={"provider_id": provider.id, "label": credential.label},
+        ip_address=request.client.host if request.client else None,
+    )
+    return CredentialOut.model_validate(credential)
+
+
+@router.patch("/providers/{provider_id}/credentials/{credential_id}")
+def admin_update_global_provider_credential(
+    provider_id: str,
+    credential_id: str,
+    body: AdminGlobalCredentialUpdate,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    provider = db.get(AIProvider, provider_id)
+    if provider is None or not provider.is_global_admin_managed or provider.user_id != admin.user_id:
+        raise NotFoundError("Global AI provider not found.")
+    credential = (
+        db.query(ApiCredential)
+        .filter(
+            ApiCredential.id == credential_id,
+            ApiCredential.provider_id == provider.id,
+            ApiCredential.user_id == admin.user_id,
+        )
+        .first()
+    )
+    if credential is None:
+        raise NotFoundError("Global provider API key not found.")
+
+    if body.label is not None:
+        credential.label = body.label.strip()
+    if body.api_key is not None:
+        encrypted = encrypt_api_key(body.api_key, admin.user_id, provider.id)
+        credential.encrypted_key = encrypted.ciphertext_b64
+        credential.nonce = encrypted.nonce_b64
+        credential.key_version = encrypted.key_version
+        credential.key_prefix = encrypted.key_prefix
+        credential.key_last4 = encrypted.key_last4
+        credential.validation_status = "unvalidated"
+        credential.last_validated_at = None
+        credential.last_error_summary = None
+        db.query(ApiKeyModelAccess).filter(
+            ApiKeyModelAccess.credential_id == credential.id
+        ).update(
+            {"is_accessible": False, "last_error_summary": "API key was rotated; re-test model access."},
+            synchronize_session=False,
+        )
+    if body.is_enabled is not None:
+        credential.is_enabled = body.is_enabled
+        if not body.is_enabled:
+            db.query(ApiKeyModelAccess).filter(
+                ApiKeyModelAccess.credential_id == credential.id
+            ).update(
+                {"is_accessible": False, "last_error_summary": "API key disabled by administrator."},
+                synchronize_session=False,
+            )
+    db.commit()
+    db.refresh(credential)
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="ADMIN_GLOBAL_PROVIDER_CREDENTIAL_UPDATED",
+        target_type="api_credentials",
+        target_id=credential.id,
+        details=body.model_dump(exclude_unset=True, exclude={"api_key"}),
+        ip_address=request.client.host if request.client else None,
+    )
+    return CredentialOut.model_validate(credential)
+
+
+@router.delete("/providers/{provider_id}/credentials/{credential_id}", status_code=status.HTTP_204_NO_CONTENT)
+def admin_delete_global_provider_credential(
+    provider_id: str,
+    credential_id: str,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    provider = db.get(AIProvider, provider_id)
+    if provider is None or not provider.is_global_admin_managed or provider.user_id != admin.user_id:
+        raise NotFoundError("Global AI provider not found.")
+    credential = (
+        db.query(ApiCredential)
+        .filter(
+            ApiCredential.id == credential_id,
+            ApiCredential.provider_id == provider.id,
+            ApiCredential.user_id == admin.user_id,
+        )
+        .first()
+    )
+    if credential is None:
+        raise NotFoundError("Global provider API key not found.")
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="ADMIN_GLOBAL_PROVIDER_CREDENTIAL_DELETED",
+        target_type="api_credentials",
+        target_id=credential.id,
+        details={"provider_id": provider.id, "key_last4": credential.key_last4},
+        ip_address=request.client.host if request.client else None,
+    )
+    db.query(ApiKeyModelAccess).filter(
+        ApiKeyModelAccess.credential_id == credential.id
+    ).delete(synchronize_session=False)
+    db.delete(credential)
+    db.commit()
 
 
 @router.patch("/providers/{provider_id}")
@@ -803,8 +1052,100 @@ def admin_update_model_access(
     return {"id": model.id, "is_enabled": model.is_enabled, "allowed_plan_slugs": model.allowed_plan_slugs}
 
 
+@router.post("/providers/{provider_id}/test")
+async def admin_test_global_provider(
+    provider_id: str,
+    credential_id: str | None = Query(default=None),
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Test an admin-managed provider using only credentials owned by this administrator."""
+    provider = db.get(AIProvider, provider_id)
+    if provider is None or not provider.is_global_admin_managed or provider.user_id != admin.user_id:
+        raise NotFoundError("Global AI provider not found.")
+    log = await run_provider_connection_test(
+        db,
+        user_id=admin.user_id,
+        provider_id=provider.id,
+        credential_id=credential_id,
+    )
+    return {
+        "id": log.id,
+        "provider_id": log.provider_id,
+        "credential_id": log.credential_id,
+        "status": log.status,
+        "summary": log.error_summary or log.response_preview or "Provider test completed.",
+        "error_category": log.error_category,
+        "latency_ms": log.latency_ms,
+        "created_at": log.created_at,
+    }
+
+
+@router.post("/providers/{provider_id}/models/discover")
+async def admin_discover_global_provider_models(
+    provider_id: str,
+    credential_id: str | None = Query(default=None),
+    enable_discovered: bool = False,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Discover models using an administrator-owned key for an admin-managed provider."""
+    provider = db.get(AIProvider, provider_id)
+    if provider is None or not provider.is_global_admin_managed or provider.user_id != admin.user_id:
+        raise NotFoundError("Global AI provider not found.")
+    log, models = await discover_provider_models(
+        db,
+        user_id=admin.user_id,
+        provider_id=provider.id,
+        credential_id=credential_id,
+        enable_discovered=enable_discovered,
+    )
+    return {
+        "discovered": len(models),
+        "status": log.status,
+        "models": serialize_models_with_access(db, models),
+    }
+
+
+@router.post("/models/{model_id}/test")
+async def admin_test_global_model(
+    model_id: str,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Run a live model test using the enabled API key mapped to this global model."""
+    model = db.get(AIModel, model_id)
+    if model is None:
+        raise NotFoundError("Global AI model not found.")
+    provider = db.get(AIProvider, model.provider_id)
+    if provider is None or not provider.is_global_admin_managed or provider.user_id != admin.user_id:
+        raise NotFoundError("Global AI model not found.")
+    if not provider.is_enabled:
+        raise AppError("PROVIDER_DISABLED", "Enable the provider before testing its models.", status_code=409)
+    log = await run_provider_connection_test(
+        db,
+        user_id=admin.user_id,
+        provider_id=provider.id,
+        model_identifier=model.model_identifier,
+        model_id=model.id,
+    )
+    return {
+        "id": log.id,
+        "model_id": model.id,
+        "model_identifier": model.model_identifier,
+        "status": log.status,
+        "summary": log.error_summary or log.response_preview or "Model test completed.",
+        "error_category": log.error_category,
+        "latency_ms": log.latency_ms,
+        "created_at": log.created_at,
+    }
+
+
 @router.get("/analytics")
-def admin_usage_analytics(db: Session = Depends(get_db)):
+def admin_usage_analytics(
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     """Return user-wise, model-wise, and daily usage/token/cost analytics without private chat content."""
     now = datetime.now(timezone.utc)
     profiles = {p.id: p for p in db.query(Profile).all()}
@@ -908,7 +1249,10 @@ def admin_usage_analytics(db: Session = Depends(get_db)):
 
 # --- App Control Center ---
 @router.get("/app-controls")
-def admin_get_app_controls(db: Session = Depends(get_db)):
+def admin_get_app_controls(
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     seed_platform_defaults(db)
     ctrl = db.get(GlobalAppControl, "global")
     assert ctrl is not None

@@ -55,6 +55,7 @@ export function ChatPage() {
     models,
     aiConfig,
     setAiConfig,
+    entitlements,
     isLoadingData,
     accessToken,
   } = useAppState();
@@ -79,8 +80,14 @@ export function ChatPage() {
 
   const enabledModels = useMemo(() => {
     const enabledProviderIds = new Set(enabledProviders.map((p) => p.id));
-    return models.filter((m) => m.isEnabled && enabledProviderIds.has(m.providerId));
-  }, [enabledProviders, models]);
+    const planSlug = entitlements?.plan.slug;
+    return models.filter(
+      (model) =>
+        model.isEnabled &&
+        enabledProviderIds.has(model.providerId) &&
+        (!planSlug || model.allowedPlanSlugs.includes(planSlug)),
+    );
+  }, [enabledProviders, entitlements?.plan.slug, models]);
 
   const groupedEnabledModels = useMemo(
     () =>
@@ -259,12 +266,13 @@ export function ChatPage() {
       return;
     }
 
-    const effectiveModelId = targetConv.modelId || savedDefaultModel?.id || '';
-    const effectiveProviderId =
-      targetConv.providerId ||
-      models.find((m) => m.id === effectiveModelId)?.providerId ||
-      savedDefaultModel?.providerId ||
-      '';
+    // A conversation may remember a premium model from before subscription expiry.
+    // If that model is no longer allowed on the current plan, continue with the
+    // currently available default model instead of blocking normal chat.
+    const conversationModel = enabledModels.find((model) => model.id === targetConv.modelId);
+    const effectiveModel = conversationModel ?? savedDefaultModel;
+    const effectiveModelId = effectiveModel?.id ?? '';
+    const effectiveProviderId = effectiveModel?.providerId ?? '';
 
     if (!effectiveModelId) {
       addToast({
@@ -308,7 +316,13 @@ export function ChatPage() {
 
     setIsProcessing(true);
     try {
-      if (aiConfig.streamResponses && currentAttachments.length === 0) {
+      // Free-tier users retain normal chat after expiry; use non-streaming chat
+      // when their plan does not include the separate streaming feature.
+      if (
+        aiConfig.streamResponses &&
+        entitlements?.effective_features.streaming !== false &&
+        currentAttachments.length === 0
+      ) {
         const streamMsgId = `msg-${Date.now()}-stream`;
         setConversations((prev) =>
           prev.map((c) =>
@@ -503,6 +517,15 @@ export function ChatPage() {
   };
 
   const handleAttachFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    if (entitlements?.effective_features.file_analysis === false) {
+      addToast({
+        title: 'File attachments are not included in your plan',
+        description: 'Normal AI chat remains available without attachments.',
+        type: 'warning',
+      });
+      e.target.value = '';
+      return;
+    }
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !accessToken) return;
@@ -1002,8 +1025,12 @@ export function ChatPage() {
                 )}
                 <div className="flex items-end gap-2">
                   <label
-                    title="Attach file (PDF, DOCX, PPTX, XLSX, CSV, TXT, PNG/JPG)"
-                    className="flex h-[54px] shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3 text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--accent-neon)]"
+                    title={
+                      entitlements?.effective_features.file_analysis === false
+                        ? 'File attachments are not included in your current plan'
+                        : 'Attach file (PDF, DOCX, PPTX, XLSX, CSV, TXT, PNG/JPG)'
+                    }
+                    className={`flex h-[54px] shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3 text-[var(--text-secondary)] transition ${entitlements?.effective_features.file_analysis === false ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:border-[var(--border-strong)] hover:text-[var(--accent-neon)]'}`}
                   >
                     <Paperclip className={`h-4 w-4 ${uploadingAttachment ? 'animate-pulse' : ''}`} />
                     <input
@@ -1012,7 +1039,7 @@ export function ChatPage() {
                       aria-label="Attach file"
                       accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.json,.png,.jpg,.jpeg,.webp"
                       onChange={handleAttachFile}
-                      disabled={uploadingAttachment || isProcessing}
+                      disabled={uploadingAttachment || isProcessing || entitlements?.effective_features.file_analysis === false}
                     />
                   </label>
                   <div className="flex-1">

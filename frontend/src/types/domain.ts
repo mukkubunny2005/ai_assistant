@@ -27,6 +27,7 @@ export interface AIProvider {
   isEnabled: boolean;
   isDefault: boolean;
   isFallback: boolean;
+  isGlobalAdminManaged: boolean;
   connectionStatus: ConnectionStatus;
   lastTestedAt: string | null;
   lastErrorSummary: string | null;
@@ -57,8 +58,10 @@ export type ModelCapability = 'chat' | 'streaming' | 'vision' | 'tools' | 'json'
 export interface AIModel {
   id: string;
   providerId: string;
+  isGlobalAdminManaged: boolean;
   modelIdentifier: string;
   displayName: string;
+  allowedPlanSlugs: string[];
   source: 'discovered' | 'manual';
   capabilities: ModelCapability[];
   contextWindow: number;

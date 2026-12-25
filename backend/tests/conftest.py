@@ -60,3 +60,12 @@ def auth_headers_user_a():
 @pytest.fixture
 def auth_headers_user_b():
     return {"Authorization": f"Bearer {make_test_jwt('user-b-uuid', 'b@test.local')}"}
+
+
+@pytest.fixture
+def auth_headers_admin(monkeypatch):
+    monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAILS", "admin@test.local")
+    get_settings.cache_clear()
+    headers = {"Authorization": f"Bearer {make_test_jwt('admin-user-uuid', 'admin@test.local')}"}
+    yield headers
+    get_settings.cache_clear()

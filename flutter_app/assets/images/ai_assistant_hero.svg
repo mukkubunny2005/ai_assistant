@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">
+<defs>
+ <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#100D24"/><stop offset="1" stop-color="#24104B"/></linearGradient>
+ <linearGradient id="orb" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#D9B7FF"/><stop offset=".48" stop-color="#9B5CFF"/><stop offset="1" stop-color="#5425C8"/></linearGradient>
+ <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#FFFFFF" stop-opacity=".18"/><stop offset="1" stop-color="#A77BFF" stop-opacity=".04"/></linearGradient>
+ <filter id="glow"><feGaussianBlur stdDeviation="22" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<rect width="1200" height="800" rx="56" fill="url(#bg)"/>
+<circle cx="600" cy="365" r="245" fill="#8E4BFF" opacity=".16" filter="url(#glow)"/>
+<circle cx="600" cy="365" r="185" fill="none" stroke="#B88BFF" stroke-opacity=".25" stroke-width="2"/>
+<circle cx="600" cy="365" r="225" fill="none" stroke="#8E65E8" stroke-opacity=".22" stroke-width="2" stroke-dasharray="7 16"/>
+<g filter="url(#glow)">
+ <path d="M600 185c-101 0-183 82-183 183s82 183 183 183 183-82 183-183-82-183-183-183Z" fill="url(#orb)" opacity=".95"/>
+ <path d="M505 321c0-30 24-54 54-54h82c30 0 54 24 54 54v72c0 30-24 54-54 54h-82c-30 0-54-24-54-54v-72Z" fill="#17112F" stroke="#E9D9FF" stroke-width="7"/>
+ <path d="M545 346h.5M655 346h.5" stroke="#DCC7FF" stroke-width="18" stroke-linecap="round"/>
+ <path d="M555 390q45 35 90 0" fill="none" stroke="#DCC7FF" stroke-width="9" stroke-linecap="round"/>
+ <path d="M600 267v-34m-20 0h40" stroke="#E9D9FF" stroke-width="8" stroke-linecap="round"/>
+</g>
+<g fill="url(#glass)" stroke="#D9C4FF" stroke-opacity=".55" stroke-width="2">
+ <rect x="150" y="245" width="170" height="116" rx="24"/><rect x="880" y="225" width="170" height="116" rx="24"/>
+ <rect x="185" y="505" width="190" height="112" rx="24"/><rect x="825" y="500" width="190" height="112" rx="24"/>
+</g>
+<g fill="none" stroke="#D9C4FF" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+ <path d="M205 288h58m-58 25h92m-92 25h70"/>
+ <circle cx="965" cy="280" r="27"/><path d="m953 280 9 9 18-20"/>
+ <path d="M230 550h100m-100 25h70m-70 25h85"/>
+ <path d="M875 550h90m-90 25h65m-65 25h100"/>
+</g>
+<g fill="#F0E8FF"><circle cx="342" cy="175" r="7"/><circle cx="850" cy="420" r="8"/><circle cx="400" cy="650" r="6"/><circle cx="780" cy="145" r="5"/></g>
+<text x="600" y="720" text-anchor="middle" fill="#F5EDFF" font-family="Inter,Arial,sans-serif" font-size="34" font-weight="700" letter-spacing="5">AI ASSISTANT</text>
+<text x="600" y="758" text-anchor="middle" fill="#C8B4EF" font-family="Inter,Arial,sans-serif" font-size="17" letter-spacing="3">YOUR PERSONAL INTELLIGENCE HUB</text>
+</svg>

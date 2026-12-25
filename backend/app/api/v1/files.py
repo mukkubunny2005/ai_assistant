@@ -9,6 +9,7 @@ from app.db.session import get_db
 from app.models.entities import FileAnalysis, UploadedFile
 from app.services.audit_service import record_audit_log
 from app.services.file_service import (
+    MAX_UPLOAD_BYTES,
     analyze_uploaded_file,
     get_owned_file,
     purge_expired_files,
@@ -70,7 +71,16 @@ async def upload_file(
     user: AuthenticatedUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    raw = await file.read()
+    # Read at most one byte beyond the configured limit to avoid unbounded memory use.
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        from app.core.errors import AppError
+
+        raise AppError(
+            "FILE_TOO_LARGE",
+            f"File exceeds maximum allowed size of {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
+            status_code=422,
+        )
     row = save_uploaded_file(
         db,
         user_id=user.user_id,

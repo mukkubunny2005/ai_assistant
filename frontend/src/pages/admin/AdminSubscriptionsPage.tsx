@@ -34,6 +34,16 @@ interface AdminPlanRow {
   is_active: boolean;
 }
 
+const PLAN_FEATURES = [
+  { key: 'ai_chat', label: 'AI Chat' },
+  { key: 'personal_memory', label: 'Personal Memory' },
+  { key: 'file_analysis', label: 'File Analysis' },
+  { key: 'voice_assistant', label: 'Voice Assistant' },
+  { key: 'phone_control', label: 'Phone Control' },
+  { key: 'automation', label: 'Automation' },
+  { key: 'excel_export', label: 'Excel Export' },
+] as const;
+
 interface AdminPaymentRow {
   id: string;
   user_id: string;
@@ -59,14 +69,26 @@ export function AdminSubscriptionsPage() {
   const [slug, setSlug] = useState('');
   const [name, setName] = useState('');
   const [priceCents, setPriceCents] = useState('2900');
+  const [currency, setCurrency] = useState('INR');
   const [billingPeriod, setBillingPeriod] = useState('monthly');
   const [dailyLimit, setDailyLimit] = useState('150');
   const [monthlyLimit, setMonthlyLimit] = useState('3000');
   const [maxMemories, setMaxMemories] = useState('200');
   const [creating, setCreating] = useState(false);
+  const [createFeaturePermissions, setCreateFeaturePermissions] = useState<Record<string, boolean>>({
+    ai_chat: true,
+    personal_memory: true,
+    file_analysis: false,
+    voice_assistant: false,
+    phone_control: false,
+    automation: false,
+    excel_export: true,
+  });
+  const [editFeaturePermissions, setEditFeaturePermissions] = useState<Record<string, boolean>>({});
 
   const [editingPlan, setEditingPlan] = useState<AdminPlanRow | null>(null);
   const [editPriceCents, setEditPriceCents] = useState('0');
+  const [editCurrency, setEditCurrency] = useState('INR');
   const [editDailyLimit, setEditDailyLimit] = useState('50');
   const [editMonthlyLimit, setEditMonthlyLimit] = useState('1000');
   const [editMaxMemories, setEditMaxMemories] = useState('50');
@@ -125,16 +147,12 @@ export function AdminSubscriptionsPage() {
           name: name.trim(),
           description: `${name.trim()} tier`,
           price_cents: Number(priceCents) || 0,
-          currency: 'USD',
+          currency,
           billing_period: billingPeriod,
           daily_ai_requests_limit: Number(dailyLimit) || 50,
           monthly_ai_requests_limit: Number(monthlyLimit) || 1000,
           max_memories: Number(maxMemories) || 50,
-          feature_permissions: {
-            ai_chat: true,
-            personal_memory: true,
-            excel_export: true,
-          },
+          feature_permissions: createFeaturePermissions,
           is_active: true,
         },
         accessToken,
@@ -161,6 +179,8 @@ export function AdminSubscriptionsPage() {
         `/admin/plans/${editingPlan.id}`,
         {
           price_cents: Number(editPriceCents) || 0,
+          currency: editCurrency,
+          feature_permissions: editFeaturePermissions,
           daily_ai_requests_limit: Number(editDailyLimit) || 0,
           monthly_ai_requests_limit: Number(editMonthlyLimit) || 0,
           max_memories: Number(editMaxMemories) || 0,
@@ -215,7 +235,7 @@ export function AdminSubscriptionsPage() {
       header: 'Price',
       render: (row) => (
         <span className="font-medium">
-          ${(row.price_cents / 100).toFixed(2)} / {row.billing_period}
+          {row.currency} {(row.price_cents / 100).toFixed(2)} / {row.billing_period}
         </span>
       ),
     },
@@ -246,10 +266,15 @@ export function AdminSubscriptionsPage() {
           onClick={() => {
             setEditingPlan(row);
             setEditPriceCents(String(row.price_cents));
+            setEditCurrency(row.currency);
             setEditDailyLimit(String(row.daily_ai_requests_limit));
             setEditMonthlyLimit(String(row.monthly_ai_requests_limit));
             setEditMaxMemories(String(row.max_memories));
             setEditActive(row.is_active);
+            setEditFeaturePermissions({
+              ...(row.feature_permissions ?? {}),
+              ...(row.slug === 'free' ? { ai_chat: true, phone_control: false } : {}),
+            });
           }}
         >
           Configure
@@ -269,7 +294,7 @@ export function AdminSubscriptionsPage() {
       header: 'Amount',
       render: (row) => (
         <span>
-          {row.currency} ${(row.amount_cents / 100).toFixed(2)}
+          {row.currency} {(row.amount_cents / 100).toFixed(2)}
         </span>
       ),
     },
@@ -340,8 +365,14 @@ export function AdminSubscriptionsPage() {
             <form onSubmit={(e) => void handleCreatePlan(e)} className="space-y-3.5">
               <Input label="Plan Slug" placeholder="enterprise" value={slug} onChange={(e) => setSlug(e.target.value)} required />
               <Input label="Display Name" placeholder="Enterprise" value={name} onChange={(e) => setName(e.target.value)} required />
+              <Select label="Currency" value={currency} onChange={(e) => setCurrency(e.target.value)}>
+                <option value="INR">INR</option>
+                <option value="USD">USD</option>
+                <option value="EUR">EUR</option>
+                <option value="GBP">GBP</option>
+              </Select>
               <Input
-                label="Price (USD Cents)"
+                label="Price (Minor Units: paise/cents)"
                 type="number"
                 value={priceCents}
                 onChange={(e) => setPriceCents(e.target.value)}
@@ -355,6 +386,17 @@ export function AdminSubscriptionsPage() {
                 <Input label="Daily" type="number" value={dailyLimit} onChange={(e) => setDailyLimit(e.target.value)} />
                 <Input label="Monthly" type="number" value={monthlyLimit} onChange={(e) => setMonthlyLimit(e.target.value)} />
                 <Input label="Memories" type="number" value={maxMemories} onChange={(e) => setMaxMemories(e.target.value)} />
+              </div>
+              <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] p-3">
+                <p className="text-xs font-semibold text-[var(--text-secondary)]">Feature Permissions</p>
+                {PLAN_FEATURES.map((feature) => (
+                  <Switch
+                    key={feature.key}
+                    checked={Boolean(createFeaturePermissions[feature.key])}
+                    onChange={(enabled) => setCreateFeaturePermissions((prev) => ({ ...prev, [feature.key]: enabled }))}
+                    label={feature.label}
+                  />
+                ))}
               </div>
               <Button type="submit" className="w-full" loading={creating}>
                 Create Plan
@@ -402,8 +444,14 @@ export function AdminSubscriptionsPage() {
         }
       >
         <div className="space-y-4">
+          <Select label="Currency" value={editCurrency} onChange={(e) => setEditCurrency(e.target.value)}>
+            <option value="INR">INR</option>
+            <option value="USD">USD</option>
+            <option value="EUR">EUR</option>
+            <option value="GBP">GBP</option>
+          </Select>
           <Input
-            label="Price (USD Cents)"
+            label="Price (Minor Units: paise/cents)"
             type="number"
             value={editPriceCents}
             onChange={(e) => setEditPriceCents(e.target.value)}
@@ -426,6 +474,25 @@ export function AdminSubscriptionsPage() {
             value={editMaxMemories}
             onChange={(e) => setEditMaxMemories(e.target.value)}
           />
+          <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] p-3">
+            <p className="text-xs font-semibold text-[var(--text-secondary)]">Feature Permissions</p>
+            {PLAN_FEATURES.map((feature) => (
+              <Switch
+                key={feature.key}
+                checked={Boolean(editFeaturePermissions[feature.key])}
+                onChange={(enabled) => setEditFeaturePermissions((prev) => ({ ...prev, [feature.key]: enabled }))}
+                label={feature.label}
+                disabled={editingPlan?.slug === 'free' && (feature.key === 'ai_chat' || feature.key === 'phone_control')}
+                description={
+                  editingPlan?.slug === 'free' && feature.key === 'ai_chat'
+                    ? 'Required so expired subscriptions retain normal chat.'
+                    : editingPlan?.slug === 'free' && feature.key === 'phone_control'
+                      ? 'Always disabled on the Free Plan.'
+                      : undefined
+                }
+              />
+            ))}
+          </div>
           <Switch
             checked={editActive}
             onChange={setEditActive}

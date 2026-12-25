@@ -112,6 +112,7 @@ export function AppStateProvider({ children, initialSession }: AppStateProviderP
           is_enabled: boolean;
           is_default: boolean;
           is_fallback: boolean;
+          is_global_admin_managed: boolean;
           connection_status: AIProvider['connectionStatus'];
           last_tested_at: string | null;
           last_error_summary: string | null;
@@ -134,8 +135,10 @@ export function AppStateProvider({ children, initialSession }: AppStateProviderP
         models?: Array<{
           id: string;
           provider_id: string;
+          is_global_admin_managed: boolean;
           model_identifier: string;
           display_name: string;
+          allowed_plan_slugs: string[];
           source: 'discovered' | 'manual';
           capabilities: AIModel['capabilities'];
           context_window: number;
@@ -344,6 +347,7 @@ export function AppStateProvider({ children, initialSession }: AppStateProviderP
           isEnabled: p.is_enabled,
           isDefault: p.is_default,
           isFallback: p.is_fallback,
+          isGlobalAdminManaged: p.is_global_admin_managed,
           connectionStatus: p.connection_status,
           lastTestedAt: p.last_tested_at,
           lastErrorSummary: p.last_error_summary,
@@ -371,8 +375,10 @@ export function AppStateProvider({ children, initialSession }: AppStateProviderP
         modelRows.map((m) => ({
           id: m.id,
           providerId: m.provider_id,
+          isGlobalAdminManaged: m.is_global_admin_managed,
           modelIdentifier: m.model_identifier,
           displayName: m.display_name,
+          allowedPlanSlugs: m.allowed_plan_slugs ?? ['free', 'pro', 'premium'],
           source: m.source,
           capabilities: m.capabilities,
           contextWindow: m.context_window,
