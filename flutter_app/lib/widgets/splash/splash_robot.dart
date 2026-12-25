@@ -2,10 +2,12 @@ import 'package:material_ui/material_ui.dart';
 
 class SplashRobot extends StatelessWidget {
   final Animation<double> floating;
+  final double size;
 
   const SplashRobot({
     super.key,
     required this.floating,
+    required this.size,
   });
 
   @override
@@ -17,15 +19,14 @@ class SplashRobot extends StatelessWidget {
         child: child,
       ),
       child: Image.asset(
-        'assets/images/ai_assistant_hero.webp',
-        width: 250,
-        height: 250,
+        'assets/images/robot.png',
+        width: size,
+        height: size,
         fit: BoxFit.contain,
-        errorBuilder: (context, error, stackTrace) => Image.asset(
-          'assets/images/robot.png',
-          width: 190,
-          height: 230,
-          fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) => Icon(
+          Icons.smart_toy_rounded,
+          size: size * 0.72,
+          color: const Color(0xFFB99AFF),
         ),
       ),
     );
