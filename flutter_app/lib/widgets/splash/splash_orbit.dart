@@ -1,11 +1,13 @@
-﻿import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 class SplashOrbit extends StatelessWidget {
   final Animation<double> rotation;
+  final double size;
 
   const SplashOrbit({
     super.key,
     required this.rotation,
+    required this.size,
   });
 
   @override
@@ -20,9 +22,10 @@ class SplashOrbit extends StatelessWidget {
       },
       child: Image.asset(
         'assets/images/ai_orbit.png',
-        width: 310,
-        height: 310,
+        width: size,
+        height: size,
         fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
       ),
     );
   }
