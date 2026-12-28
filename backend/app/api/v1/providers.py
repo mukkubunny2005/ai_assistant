@@ -323,10 +323,11 @@ def add_manual_model(
     db: Session = Depends(get_db),
 ):
     get_owned_provider(db, user.user_id, body.provider_id)
-    if body.credential_id:
-        cred = get_owned_credential(db, user.user_id, body.credential_id)
-        if cred.provider_id != body.provider_id:
-            raise ConflictError("Selected API key does not belong to the selected provider.")
+    cred = get_owned_credential(db, user.user_id, body.credential_id)
+    if cred.provider_id != body.provider_id:
+        raise ConflictError("Selected API key does not belong to the selected provider.")
+    if not cred.is_enabled:
+        raise ConflictError("Selected API key is disabled. Enable it before registering a model.")
 
     now = datetime.now(timezone.utc)
     model = AIModel(
@@ -346,17 +347,16 @@ def add_manual_model(
     db.add(model)
     db.flush()
 
-    if body.credential_id:
-        db.add(
-            ApiKeyModelAccess(
-                user_id=user.user_id,
-                provider_id=body.provider_id,
-                credential_id=body.credential_id,
-                model_id=model.id,
-                is_accessible=True,
-                last_discovered_at=now,
-            )
+    db.add(
+        ApiKeyModelAccess(
+            user_id=user.user_id,
+            provider_id=body.provider_id,
+            credential_id=body.credential_id,
+            model_id=model.id,
+            is_accessible=True,
+            last_discovered_at=now,
         )
+    )
 
     db.commit()
     db.refresh(model)
