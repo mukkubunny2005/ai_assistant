@@ -420,11 +420,16 @@ async def test_single_model(
     db: Session = Depends(get_db),
 ):
     model = get_owned_model(db, user.user_id, model_id)
+    assigned_credential_id = model.discovered_by_credential_id
+    if not assigned_credential_id:
+        raise ConflictError("This model has no assigned API key. Assign a key by re-fetching or re-adding the model.")
+    if credential_id and credential_id != assigned_credential_id:
+        raise ConflictError("This model is assigned to a different API key. Other keys cannot access it.")
     return await run_provider_connection_test(
         db,
         user_id=user.user_id,
         provider_id=model.provider_id,
-        credential_id=credential_id or model.discovered_by_credential_id,
+        credential_id=assigned_credential_id,
         model_identifier=model.model_identifier,
     )
 
