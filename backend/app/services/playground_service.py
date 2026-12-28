@@ -165,6 +165,8 @@ async def send_playground_session_message(
     model = get_owned_model(db, user_id, target_model_id)
     if model.provider_id != provider.id:
         raise ConflictError("Selected model does not belong to the selected provider.")
+    if not model.discovered_by_credential_id or model.discovered_by_credential_id != cred.id:
+        raise ConflictError("Selected API key is not assigned to this model. Each model can use only its assigned key.")
 
     user_msg = ModelTestMessage(
         user_id=user_id,
