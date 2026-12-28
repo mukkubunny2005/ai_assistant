@@ -376,10 +376,10 @@ export function ModelsPage() {
 
                   <div>
                     <p className="mb-1 text-[11px] font-medium text-[var(--text-muted)]">
-                      Associated API Keys:
+                      Assigned API Key:
                     </p>
                     {accessCreds.length === 0 ? (
-                      <span className="text-[11px] text-[var(--text-muted)]">No mapped key</span>
+                      <span className="text-[11px] text-[var(--text-muted)]">No API key assigned</span>
                     ) : (
                       <div className="flex flex-wrap gap-1">
                         {accessCreds.map((c) => (
