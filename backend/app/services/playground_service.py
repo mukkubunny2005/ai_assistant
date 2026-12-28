@@ -58,6 +58,17 @@ async def run_playground_prompt(
     cred, api_key = get_decrypted_key_for_provider(
         db, user_id, provider, credential_id=credential_id
     )
+    model = (
+        db.query(provider_service.AIModel)
+        .filter(
+            provider_service.AIModel.user_id == user_id,
+            provider_service.AIModel.provider_id == provider.id,
+            provider_service.AIModel.model_identifier == model_identifier,
+        )
+        .first()
+    )
+    if model and model.discovered_by_credential_id != cred.id:
+        raise ConflictError("Selected API key is not assigned to this model.")
     adapter = provider_service.get_provider_adapter(provider.provider_type, provider.base_url)
 
     completion = await call_with_transient_retry(
