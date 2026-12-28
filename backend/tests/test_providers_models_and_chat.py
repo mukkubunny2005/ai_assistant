@@ -67,11 +67,11 @@ def test_provider_test_discovery_and_chat_flow(client, auth_headers_user_a, monk
         json={"provider_type": "openai", "display_name": "OpenAI Test"},
     ).json()
 
-    client.post(
+    credential = client.post(
         "/api/v1/credentials",
         headers=auth_headers_user_a,
         json={"provider_id": prov["id"], "label": "Test Key", "api_key": "sk-real-key-9999"},
-    )
+    ).json()
 
     test_res = client.post(f"/api/v1/providers/{prov['id']}/test", headers=auth_headers_user_a)
     assert test_res.status_code == 200
@@ -89,6 +89,7 @@ def test_provider_test_discovery_and_chat_flow(client, auth_headers_user_a, monk
         headers=auth_headers_user_a,
         json={
             "provider_id": prov["id"],
+            "credential_id": credential["id"],
             "model_identifier": "custom-model-v1",
             "display_name": "Custom Model V1",
         },
