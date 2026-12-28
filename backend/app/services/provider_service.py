@@ -316,6 +316,17 @@ async def run_provider_connection_test(
     cred, api_key = get_decrypted_key_for_provider(
         db, user_id, provider, credential_id=credential_id
     )
+    if model_identifier:
+        assigned_model = (
+            db.query(AIModel)
+            .filter(
+                AIModel.provider_id == provider.id,
+                AIModel.model_identifier == model_identifier,
+            )
+            .first()
+        )
+        if assigned_model and assigned_model.discovered_by_credential_id != cred.id:
+            raise ConflictError("Selected API key is not assigned to this model.")
     adapter = get_provider_adapter(provider.provider_type, provider.base_url)
 
     result = await adapter.test_connection(api_key, model_identifier=model_identifier)
