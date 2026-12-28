@@ -75,7 +75,7 @@ class DiscoverModelsRequest(BaseModel):
 
 class ManualModelCreate(BaseModel):
     provider_id: str
-    credential_id: str | None = None
+    credential_id: str
     model_identifier: str = Field(min_length=1, max_length=160)
     display_name: str = Field(min_length=1, max_length=160)
     capabilities: list[str] = Field(default_factory=lambda: ["chat"])
