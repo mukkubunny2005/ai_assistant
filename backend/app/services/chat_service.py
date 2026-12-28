@@ -212,7 +212,11 @@ async def execute_chat_completion(
         streaming=False,
     )
 
-    cred, api_key = get_decrypted_key_for_provider(db, user_id, provider)
+    if model.provider_id != provider.id or not model.discovered_by_credential_id:
+        raise ConflictError("Selected model has no valid API key assigned for this provider.")
+    cred, api_key = get_decrypted_key_for_provider(
+        db, user_id, provider, credential_id=model.discovered_by_credential_id
+    )
 
     clean_attachment_ids = [aid for aid in (attachment_ids or []) if aid]
     attachment_blocks: list[str] = []
@@ -276,8 +280,10 @@ async def execute_chat_completion(
             fb_provider = get_accessible_provider(db, user_id, settings_row.fallback_provider_id)
             fb_model: AIModel = get_accessible_model(db, user_id, settings_row.fallback_model_id)
             if fb_provider.is_enabled and fb_model.is_enabled:
+                if fb_model.provider_id != fb_provider.id or not fb_model.discovered_by_credential_id:
+                    raise ConflictError("Fallback model has no API key assigned to it.")
                 fb_cred, fb_key = get_decrypted_key_for_provider(
-                    db, user_id, fb_provider, credential_id=settings_row.fallback_credential_id
+                    db, user_id, fb_provider, credential_id=fb_model.discovered_by_credential_id
                 )
                 fb_adapter = get_provider_adapter(fb_provider.provider_type, fb_provider.base_url)
                 fb_payload = ChatRequestPayload(
@@ -372,7 +378,11 @@ async def stream_chat_completion(
         system_override=system_instructions,
         streaming=True,
     )
-    cred, api_key = get_decrypted_key_for_provider(db, user_id, provider)
+    if model.provider_id != provider.id or not model.discovered_by_credential_id:
+        raise ConflictError("Selected model has no valid API key assigned for this provider.")
+    cred, api_key = get_decrypted_key_for_provider(
+        db, user_id, provider, credential_id=model.discovered_by_credential_id
+    )
 
     user_msg = ChatMessage(
         user_id=user_id,
