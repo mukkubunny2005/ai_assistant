@@ -121,7 +121,7 @@ class AIModel(Base):
 
 class ApiKeyModelAccess(Base):
     __tablename__ = "api_key_model_access"
-    __table_args__ = (UniqueConstraint("credential_id", "model_id", name="uq_api_key_model_access"),)
+    __table_args__ = (UniqueConstraint("model_id", name="uq_api_key_model_single_credential"),)
 
     id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
     user_id: Mapped[str] = mapped_column(GUID(), index=True, nullable=False)
