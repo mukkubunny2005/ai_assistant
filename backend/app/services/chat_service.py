@@ -79,16 +79,32 @@ def _resolve_chat_context(
         settings_row.default_model_id if settings_row else None
     )
 
-    # Fall back cleanly to default global admin-managed provider/model if user has not picked one
+    # Resolve a usable provider when the conversation and user settings do not
+    # contain an explicit selection. Prefer the user's default provider, then
+    # an enabled global provider. This avoids an unnecessary ENGINE_NOT_CONFIGURED
+    # response for users who have already configured a provider and model.
     if not provider_id:
-        global_prov = (
+        default_provider = (
             db.query(AIProvider)
-            .filter(AIProvider.is_global_admin_managed.is_(True), AIProvider.is_enabled.is_(True))
-            .order_by(AIProvider.is_default.desc())
+            .filter(
+                AIProvider.user_id == user_id,
+                AIProvider.is_enabled.is_(True),
+            )
+            .order_by(AIProvider.is_default.desc(), AIProvider.created_at.asc())
             .first()
         )
-        if global_prov:
-            provider_id = global_prov.id
+        if default_provider is None:
+            default_provider = (
+                db.query(AIProvider)
+                .filter(
+                    AIProvider.is_global_admin_managed.is_(True),
+                    AIProvider.is_enabled.is_(True),
+                )
+                .order_by(AIProvider.is_default.desc(), AIProvider.created_at.asc())
+                .first()
+            )
+        if default_provider:
+            provider_id = default_provider.id
     if not model_id and provider_id:
         global_mod = (
             db.query(AIModel)
@@ -102,7 +118,7 @@ def _resolve_chat_context(
     if not provider_id or not model_id:
         raise AppError(
             "ENGINE_NOT_CONFIGURED",
-            "Select an enabled AI provider and model before sending a chat message.",
+            "AI Engine is not configured yet. Add and enable a provider, connect an API key, then discover or add and enable at least one model.",
             status_code=422,
         )
 
