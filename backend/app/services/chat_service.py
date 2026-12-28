@@ -106,14 +106,18 @@ def _resolve_chat_context(
         if default_provider:
             provider_id = default_provider.id
     if not model_id and provider_id:
-        global_mod = (
+        default_model = (
             db.query(AIModel)
-            .filter(AIModel.provider_id == provider_id, AIModel.is_enabled.is_(True))
-            .order_by(AIModel.is_default.desc())
+            .filter(
+                AIModel.provider_id == provider_id,
+                AIModel.is_enabled.is_(True),
+                AIModel.discovered_by_credential_id.isnot(None),
+            )
+            .order_by(AIModel.is_default.desc(), AIModel.created_at.asc())
             .first()
         )
-        if global_mod:
-            model_id = global_mod.id
+        if default_model:
+            model_id = default_model.id
 
     if not provider_id or not model_id:
         raise AppError(
