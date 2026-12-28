@@ -67,11 +67,11 @@ def test_provider_test_discovery_and_chat_flow(client, auth_headers_user_a, monk
         json={"provider_type": "openai", "display_name": "OpenAI Test"},
     ).json()
 
-    client.post(
+    credential = client.post(
         "/api/v1/credentials",
         headers=auth_headers_user_a,
         json={"provider_id": prov["id"], "label": "Test Key", "api_key": "sk-real-key-9999"},
-    )
+    ).json()
 
     test_res = client.post(f"/api/v1/providers/{prov['id']}/test", headers=auth_headers_user_a)
     assert test_res.status_code == 200
@@ -89,6 +89,7 @@ def test_provider_test_discovery_and_chat_flow(client, auth_headers_user_a, monk
         headers=auth_headers_user_a,
         json={
             "provider_id": prov["id"],
+            "credential_id": credential["id"],
             "model_identifier": "custom-model-v1",
             "display_name": "Custom Model V1",
         },
@@ -111,6 +112,23 @@ def test_provider_test_discovery_and_chat_flow(client, auth_headers_user_a, monk
     assistant = comp.json()["assistant_message"]
     assert assistant["content"] == "Echo from adapter: Ping"
     assert assistant["usage_source"] == "provider_reported"
+
+    # A new conversation without explicit provider/model IDs should resolve the
+    # user's enabled default provider and its enabled model automatically.
+    default_conv = client.post(
+        "/api/v1/conversations",
+        headers=auth_headers_user_a,
+        json={"title": "Default configuration thread"},
+    ).json()
+    default_completion = client.post(
+        "/api/v1/chat/completions",
+        headers=auth_headers_user_a,
+        json={"conversation_id": default_conv["id"], "prompt": "Use my configured model"},
+    )
+    assert default_completion.status_code == 200
+    assert default_completion.json()["assistant_message"]["content"] == (
+        "Echo from adapter: Use my configured model"
+    )
 
     # Pausing AI blocks new completions cleanly
     client.patch("/api/v1/settings", headers=auth_headers_user_a, json={"ai_enabled": False})

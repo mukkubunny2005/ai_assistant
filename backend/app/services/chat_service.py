@@ -79,30 +79,50 @@ def _resolve_chat_context(
         settings_row.default_model_id if settings_row else None
     )
 
-    # Fall back cleanly to default global admin-managed provider/model if user has not picked one
+    # Resolve a usable provider when the conversation and user settings do not
+    # contain an explicit selection. Prefer the user's default provider, then
+    # an enabled global provider. This avoids an unnecessary ENGINE_NOT_CONFIGURED
+    # response for users who have already configured a provider and model.
     if not provider_id:
-        global_prov = (
+        default_provider = (
             db.query(AIProvider)
-            .filter(AIProvider.is_global_admin_managed.is_(True), AIProvider.is_enabled.is_(True))
-            .order_by(AIProvider.is_default.desc())
+            .filter(
+                AIProvider.user_id == user_id,
+                AIProvider.is_enabled.is_(True),
+            )
+            .order_by(AIProvider.is_default.desc(), AIProvider.created_at.asc())
             .first()
         )
-        if global_prov:
-            provider_id = global_prov.id
+        if default_provider is None:
+            default_provider = (
+                db.query(AIProvider)
+                .filter(
+                    AIProvider.is_global_admin_managed.is_(True),
+                    AIProvider.is_enabled.is_(True),
+                )
+                .order_by(AIProvider.is_default.desc(), AIProvider.created_at.asc())
+                .first()
+            )
+        if default_provider:
+            provider_id = default_provider.id
     if not model_id and provider_id:
-        global_mod = (
+        default_model = (
             db.query(AIModel)
-            .filter(AIModel.provider_id == provider_id, AIModel.is_enabled.is_(True))
-            .order_by(AIModel.is_default.desc())
+            .filter(
+                AIModel.provider_id == provider_id,
+                AIModel.is_enabled.is_(True),
+                AIModel.discovered_by_credential_id.isnot(None),
+            )
+            .order_by(AIModel.is_default.desc(), AIModel.created_at.asc())
             .first()
         )
-        if global_mod:
-            model_id = global_mod.id
+        if default_model:
+            model_id = default_model.id
 
     if not provider_id or not model_id:
         raise AppError(
             "ENGINE_NOT_CONFIGURED",
-            "Select an enabled AI provider and model before sending a chat message.",
+            "AI Engine is not configured yet. Add and enable a provider, connect an API key, then discover or add and enable at least one model.",
             status_code=422,
         )
 
@@ -212,7 +232,11 @@ async def execute_chat_completion(
         streaming=False,
     )
 
-    cred, api_key = get_decrypted_key_for_provider(db, user_id, provider)
+    if model.provider_id != provider.id or not model.discovered_by_credential_id:
+        raise ConflictError("Selected model has no valid API key assigned for this provider.")
+    cred, api_key = get_decrypted_key_for_provider(
+        db, user_id, provider, credential_id=model.discovered_by_credential_id
+    )
 
     clean_attachment_ids = [aid for aid in (attachment_ids or []) if aid]
     attachment_blocks: list[str] = []
@@ -276,8 +300,10 @@ async def execute_chat_completion(
             fb_provider = get_accessible_provider(db, user_id, settings_row.fallback_provider_id)
             fb_model: AIModel = get_accessible_model(db, user_id, settings_row.fallback_model_id)
             if fb_provider.is_enabled and fb_model.is_enabled:
+                if fb_model.provider_id != fb_provider.id or not fb_model.discovered_by_credential_id:
+                    raise ConflictError("Fallback model has no API key assigned to it.")
                 fb_cred, fb_key = get_decrypted_key_for_provider(
-                    db, user_id, fb_provider, credential_id=settings_row.fallback_credential_id
+                    db, user_id, fb_provider, credential_id=fb_model.discovered_by_credential_id
                 )
                 fb_adapter = get_provider_adapter(fb_provider.provider_type, fb_provider.base_url)
                 fb_payload = ChatRequestPayload(
@@ -372,7 +398,11 @@ async def stream_chat_completion(
         system_override=system_instructions,
         streaming=True,
     )
-    cred, api_key = get_decrypted_key_for_provider(db, user_id, provider)
+    if model.provider_id != provider.id or not model.discovered_by_credential_id:
+        raise ConflictError("Selected model has no valid API key assigned for this provider.")
+    cred, api_key = get_decrypted_key_for_provider(
+        db, user_id, provider, credential_id=model.discovered_by_credential_id
+    )
 
     user_msg = ChatMessage(
         user_id=user_id,

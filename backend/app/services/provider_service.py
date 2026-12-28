@@ -160,18 +160,16 @@ def get_decrypted_key_for_provider(
 def serialize_models_with_access(db: Session, models: list[AIModel]) -> list[dict]:
     """Attach per-credential accessibility IDs from api_key_model_access without extra N+1 queries."""
     model_ids = [m.id for m in models]
-    access_map: dict[str, list[str]] = {mid: [] for mid in model_ids}
+    access_map: dict[str, list[str]] = {m.id: ([m.discovered_by_credential_id] if m.discovered_by_credential_id else []) for m in models}
     if model_ids:
-        rows = (
-            db.query(ApiKeyModelAccess)
-            .filter(
-                ApiKeyModelAccess.model_id.in_(model_ids),
-                ApiKeyModelAccess.is_accessible.is_(True),
-            )
-            .all()
-        )
-        for row in rows:
-            access_map.setdefault(row.model_id, []).append(row.credential_id)
+        # The model's discovered_by_credential_id is its sole authoritative key.
+        # Ignore stale/legacy multi-key access rows when serializing.
+        for model in models:
+            if model.discovered_by_credential_id:
+                db.query(ApiKeyModelAccess).filter(
+                    ApiKeyModelAccess.model_id == model.id,
+                    ApiKeyModelAccess.credential_id != model.discovered_by_credential_id,
+                ).delete(synchronize_session=False)
 
     result: list[dict] = []
     for m in models:
@@ -318,6 +316,17 @@ async def run_provider_connection_test(
     cred, api_key = get_decrypted_key_for_provider(
         db, user_id, provider, credential_id=credential_id
     )
+    if model_identifier:
+        assigned_model = (
+            db.query(AIModel)
+            .filter(
+                AIModel.provider_id == provider.id,
+                AIModel.model_identifier == model_identifier,
+            )
+            .first()
+        )
+        if assigned_model and assigned_model.discovered_by_credential_id != cred.id:
+            raise ConflictError("Selected API key is not assigned to this model.")
     adapter = get_provider_adapter(provider.provider_type, provider.base_url)
 
     result = await adapter.test_connection(api_key, model_identifier=model_identifier)
@@ -459,6 +468,16 @@ async def discover_provider_models(
                 db.flush()
             saved_models.append(model_row)
             discovered_model_ids.add(model_row.id)
+
+            # A model is permanently bound to its first assigned API key.
+            # A different key may discover the provider catalog, but it cannot
+            # gain access to a model already assigned to another credential.
+            if model_row.discovered_by_credential_id != cred.id:
+                db.query(ApiKeyModelAccess).filter(
+                    ApiKeyModelAccess.model_id == model_row.id,
+                    ApiKeyModelAccess.credential_id == cred.id,
+                ).delete(synchronize_session=False)
+                continue
 
             access = (
                 db.query(ApiKeyModelAccess)

@@ -139,8 +139,8 @@ export function ModelsPage() {
     e.preventDefault();
     if (!accessToken) return;
     const resolvedProviderId = newProviderId || providers[0]?.id;
-    if (!resolvedProviderId || !newIdentifier.trim() || !newDisplayName.trim()) {
-      addToast({ title: 'Provider, model identifier, and display name are required', type: 'error' });
+    if (!resolvedProviderId || !newCredId || !newIdentifier.trim() || !newDisplayName.trim()) {
+      addToast({ title: 'Provider, one API key, model identifier, and display name are required', type: 'error' });
       return;
     }
 
@@ -149,7 +149,7 @@ export function ModelsPage() {
         '/models/manual',
         {
           provider_id: resolvedProviderId,
-          credential_id: newCredId || null,
+          credential_id: newCredId,
           model_identifier: newIdentifier.trim(),
           display_name: newDisplayName.trim(),
           capabilities: newCaps.length > 0 ? newCaps : ['chat'],
@@ -376,10 +376,10 @@ export function ModelsPage() {
 
                   <div>
                     <p className="mb-1 text-[11px] font-medium text-[var(--text-muted)]">
-                      Associated API Keys:
+                      Assigned API Key:
                     </p>
                     {accessCreds.length === 0 ? (
-                      <span className="text-[11px] text-[var(--text-muted)]">No mapped key</span>
+                      <span className="text-[11px] text-[var(--text-muted)]">No API key assigned</span>
                     ) : (
                       <div className="flex flex-wrap gap-1">
                         {accessCreds.map((c) => (
@@ -470,11 +470,10 @@ export function ModelsPage() {
             ))}
           </Select>
           <Select
-            label="Associated API Key (Optional)"
+            label="Assigned API Key (Required)"
             value={newCredId}
             onChange={(e) => setNewCredId(e.target.value)}
           >
-            <option value="">Any provider key</option>
             {manualProviderCreds.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.label} ({c.keyPrefix}••{c.keyLast4})
