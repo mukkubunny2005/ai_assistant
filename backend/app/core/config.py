@@ -101,7 +101,12 @@ class Settings(BaseSettings):
     credentials_encryption_master_key: str = ""
     credentials_encryption_previous_keys: str = ""
     payment_webhook_secret: str = ""
+    bootstrap_admin_email: str = ""
     bootstrap_admin_emails: str = ""
+    admin_mfa_required: bool = False
+    deployment_version: str = "1.0.0"
+    file_retention_minutes: int = Field(default=60, ge=5, le=10080)
+    max_upload_bytes: int = Field(default=15 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
     rate_limit_requests_per_minute: int = Field(default=60, ge=5, le=1000)
 
     @property
@@ -109,10 +114,23 @@ class Settings(BaseSettings):
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
     @property
+    def single_super_admin_email(self) -> str:
+        """Return the single permitted Super Admin email (blueprint single-account constraint)."""
+        if self.bootstrap_admin_email.strip():
+            return self.bootstrap_admin_email.strip().lower()
+        for entry in self.bootstrap_admin_emails.split(","):
+            if entry.strip():
+                return entry.strip().lower()
+        return ""
+
+    @property
     def bootstrap_admin_email_set(self) -> set[str]:
-        return {
-            e.strip().lower() for e in self.bootstrap_admin_emails.split(",") if e.strip()
-        }
+        email = self.single_super_admin_email
+        return {email} if email else set()
+
+    @property
+    def is_admin_mfa_enforced(self) -> bool:
+        return bool(self.admin_mfa_required or self.app_env.lower() == "production")
 
     @property
     def is_database_configured(self) -> bool:

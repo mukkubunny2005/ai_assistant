@@ -1,5 +1,6 @@
-import { AlertTriangle, Inbox, Loader2, ServerCrash } from 'lucide-react';
+import { AlertTriangle, Loader2, ServerCrash } from 'lucide-react';
 import type { ReactNode } from 'react';
+import emptyStateArt from '../../assets/images/empty_state.jpg';
 
 interface BackendStatusBannerProps {
   online: boolean;
@@ -53,9 +54,18 @@ interface EmptyStateProps {
 export function EmptyState({ title, description, action, icon }: EmptyStateProps) {
   return (
     <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--border-subtle)] px-6 py-10 text-center">
-      <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-neon)]">
-        {icon ?? <Inbox className="h-5 w-5" />}
-      </div>
+      {icon ? (
+        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-neon)]">
+          {icon}
+        </div>
+      ) : (
+        <img
+          src={emptyStateArt}
+          alt=""
+          aria-hidden="true"
+          className="mb-3 h-20 w-20 rounded-2xl border border-[var(--border-subtle)] object-cover shadow-[0_8px_24px_-8px_rgba(139,92,246,0.45)]"
+        />
+      )}
       <h4 className="text-sm font-semibold text-[var(--text-primary)]">{title}</h4>
       <p className="mt-1 max-w-md text-xs text-[var(--text-muted)]">{description}</p>
       {action && <div className="mt-4">{action}</div>}

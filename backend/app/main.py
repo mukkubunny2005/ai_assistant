@@ -2,7 +2,8 @@
 
 from contextlib import asynccontextmanager
 import threading
-from fastapi import FastAPI
+import uuid
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1.router import api_router
 from app.core.config import get_settings
@@ -33,10 +34,20 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "X-Correlation-ID", "Idempotency-Key"],
+        expose_headers=["X-Correlation-ID"],
     )
+
+    @app.middleware("http")
+    async def attach_correlation_id(request: Request, call_next):
+        corr_id = request.headers.get("X-Correlation-ID", "").strip() or str(uuid.uuid4())
+        request.state.correlation_id = corr_id
+        response = await call_next(request)
+        response.headers["X-Correlation-ID"] = corr_id
+        return response
 
     register_exception_handlers(app)
     app.include_router(api_router, prefix=settings.api_v1_prefix)

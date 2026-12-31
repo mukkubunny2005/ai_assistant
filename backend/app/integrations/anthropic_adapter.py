@@ -59,19 +59,19 @@ class AnthropicAdapter(BaseAIProviderAdapter):
                         headers=self._headers(api_key),
                         json={
                             "model": target_model,
-                            "max_tokens": 12,
-                            "messages": [{"role": "user", "content": "Reply with OK"}],
+                            "max_tokens": 32,
+                            "messages": [{"role": "user", "content": "hello"}],
                         },
                     )
                     latency = int((time.perf_counter() - started) * 1000)
                     if resp.is_success:
                         blocks = resp.json().get("content", [])
-                        text = blocks[0].get("text", "") if blocks else ""
+                        text = str(blocks[0].get("text", "")).strip() if blocks else ""
                         return ProviderTestResult(
                             success=True,
                             latency_ms=latency,
                             status_code=resp.status_code,
-                            summary="Anthropic live prompt verification succeeded.",
+                            summary=f"Connected — replied to 'hello': {text[:80]}" if text else "Connected (empty reply received).",
                             response_preview=text[:200],
                         )
                     cat, msg = classify_http_error(resp.status_code, resp.text)

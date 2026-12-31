@@ -66,20 +66,20 @@ class OpenAICompatibleAdapter(BaseAIProviderAdapter):
                         headers=self._headers(api_key),
                         json={
                             "model": model_identifier,
-                            "messages": [{"role": "user", "content": "Reply with OK"}],
-                            "max_tokens": 8,
+                            "messages": [{"role": "user", "content": "hello"}],
+                            "max_tokens": 32,
                             "temperature": 0,
                         },
                     )
                     latency = int((time.perf_counter() - started) * 1000)
                     if resp.is_success:
                         data = resp.json()
-                        text = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                        text = str(data.get("choices", [{}])[0].get("message", {}).get("content", "")).strip()
                         return ProviderTestResult(
                             success=True,
                             latency_ms=latency,
                             status_code=resp.status_code,
-                            summary="Live prompt verification succeeded.",
+                            summary=f"Connected — replied to 'hello': {text[:80]}" if text else "Connected (empty reply received).",
                             response_preview=text[:200],
                         )
                     cat, msg = classify_http_error(resp.status_code, resp.text)

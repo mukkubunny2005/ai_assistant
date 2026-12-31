@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { MarkdownRenderer } from '../components/chat/MarkdownRenderer';
+import fileAnalysisArt from '../assets/images/file_analysis.jpg';
 import {
   Badge,
   Button,
@@ -227,7 +228,18 @@ export function FileAnalysisPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="animate-fade-in space-y-6">
+      <div className="relative overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[#08051B] p-6 text-white">
+        <img src={fileAnalysisArt} alt="Private File Analysis Core" className="absolute inset-0 h-full w-full object-cover opacity-35" />
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-violet-300">Scoped &amp; Private Processing</p>
+            <h2 className="mt-1 text-xl font-bold">AI File Analysis Center</h2>
+            <p className="mt-1 text-xs text-violet-100/80">Admin never receives filenames, paths, URLs, or file contents.</p>
+          </div>
+          <Badge variant="success">Zero Admin Exposure</Badge>
+        </div>
+      </div>
       <Card>
         <CardHeader
           title="AI File Analysis Center"

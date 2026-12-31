@@ -50,8 +50,8 @@ class CohereAdapter(BaseAIProviderAdapter):
                         headers=self._headers(api_key),
                         json={
                             "model": model_identifier,
-                            "messages": [{"role": "user", "content": "Reply with OK"}],
-                            "max_tokens": 12,
+                            "messages": [{"role": "user", "content": "hello"}],
+                            "max_tokens": 32,
                             "temperature": 0,
                         },
                     )
@@ -59,12 +59,12 @@ class CohereAdapter(BaseAIProviderAdapter):
                     if resp.is_success:
                         data = resp.json()
                         blocks = data.get("message", {}).get("content", [])
-                        text = "".join(str(b.get("text", "")) for b in blocks if isinstance(b, dict))
+                        text = "".join(str(b.get("text", "")) for b in blocks if isinstance(b, dict)).strip()
                         return ProviderTestResult(
                             success=True,
                             latency_ms=latency,
                             status_code=resp.status_code,
-                            summary="Cohere live prompt verification succeeded.",
+                            summary=f"Connected — replied to 'hello': {text[:80]}" if text else "Connected (empty reply received).",
                             response_preview=text[:200],
                         )
                     cat, msg = classify_http_error(resp.status_code, resp.text)

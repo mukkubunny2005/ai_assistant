@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 import json
+import re
 import time
 import httpx
 from app.integrations.base import (
@@ -16,6 +17,14 @@ from app.integrations.base import (
 )
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
+
+def normalize_gemini_model_id(raw: str) -> str:
+    """Normalize human-entered Gemini names like 'Gemini 3.8 Flash' to 'gemini-3.8-flash'."""
+    cleaned = raw.strip().removeprefix("models/").strip()
+    if " " in cleaned or any(ch.isupper() for ch in cleaned):
+        cleaned = re.sub(r"\s+", "-", cleaned.lower())
+    return cleaned
 
 
 class GeminiAdapter(BaseAIProviderAdapter):
@@ -55,13 +64,13 @@ class GeminiAdapter(BaseAIProviderAdapter):
         try:
             async with httpx.AsyncClient(timeout=20.0) as client:
                 if model_identifier:
-                    model_path = model_identifier.removeprefix("models/")
+                    model_path = normalize_gemini_model_id(model_identifier)
                     resp = await client.post(
                         f"{GEMINI_BASE_URL}/models/{model_path}:generateContent",
                         headers=self._headers(api_key),
                         json={
-                            "contents": [{"role": "user", "parts": [{"text": "Reply with OK"}]}],
-                            "generationConfig": {"maxOutputTokens": 12, "temperature": 0},
+                            "contents": [{"role": "user", "parts": [{"text": "hello"}]}],
+                            "generationConfig": {"maxOutputTokens": 32, "temperature": 0},
                         },
                     )
                     latency = int((time.perf_counter() - started) * 1000)
@@ -73,12 +82,13 @@ class GeminiAdapter(BaseAIProviderAdapter):
                             .get("parts", [{}])
                         )
                         text = parts[0].get("text", "") if parts else ""
+                        preview = text.strip()[:200]
                         return ProviderTestResult(
                             success=True,
                             latency_ms=latency,
                             status_code=resp.status_code,
-                            summary="Gemini live prompt verification succeeded.",
-                            response_preview=text[:200],
+                            summary=f"Connected — replied to 'hello': {preview[:80]}" if preview else "Connected (empty reply received).",
+                            response_preview=preview,
                         )
                     cat, msg = classify_http_error(resp.status_code, resp.text)
                     return ProviderTestResult(
@@ -164,7 +174,7 @@ class GeminiAdapter(BaseAIProviderAdapter):
 
     async def generate_chat(self, api_key: str, payload: ChatRequestPayload) -> ChatCompletionResult:
         started = time.perf_counter()
-        model_path = payload.model_identifier.removeprefix("models/")
+        model_path = normalize_gemini_model_id(payload.model_identifier)
         try:
             async with httpx.AsyncClient(timeout=60.0) as client:
                 resp = await client.post(
@@ -205,7 +215,7 @@ class GeminiAdapter(BaseAIProviderAdapter):
             )
 
     async def stream_chat(self, api_key: str, payload: ChatRequestPayload) -> AsyncIterator[str]:
-        model_path = payload.model_identifier.removeprefix("models/")
+        model_path = normalize_gemini_model_id(payload.model_identifier)
         async with httpx.AsyncClient(timeout=90.0) as client:
             async with client.stream(
                 "POST",

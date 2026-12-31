@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Request, status
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 from app.core.crypto import encrypt_api_key
 from app.core.errors import ConflictError
@@ -164,11 +164,16 @@ def set_fallback_provider(
 async def test_provider(
     provider_id: str,
     credential_id: str | None = None,
+    model_identifier: str | None = None,
     user: AuthenticatedUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     return await run_provider_connection_test(
-        db, user_id=user.user_id, provider_id=provider_id, credential_id=credential_id
+        db,
+        user_id=user.user_id,
+        provider_id=provider_id,
+        credential_id=credential_id,
+        model_identifier=model_identifier,
     )
 
 
@@ -283,7 +288,11 @@ def list_models(
         .filter(
             or_(
                 AIModel.user_id == user.user_id,
-                AIProvider.is_global_admin_managed.is_(True),
+                and_(
+                    AIProvider.is_global_admin_managed.is_(True),
+                    AIModel.source == "manual",
+                    AIModel.is_enabled.is_(True),
+                ),
             )
         )
         .order_by(AIModel.created_at.desc())

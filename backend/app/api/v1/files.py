@@ -79,13 +79,19 @@ async def upload_file(
         raw=raw,
         retention_days=retention_days,
     )
+    size_band = (
+        "tiny" if row.size_bytes < 50_000 else
+        "small" if row.size_bytes < 1_000_000 else
+        "medium" if row.size_bytes < 5_000_000 else
+        "large"
+    )
     record_audit_log(
         db,
         user_id=user.user_id,
         action="FILE_UPLOADED",
         resource_type="uploaded_files",
         resource_id=row.id,
-        metadata={"filename": row.filename, "size_bytes": row.size_bytes},
+        metadata={"size_band": size_band, "mime_category": (row.file_ext or "file").lstrip(".")},
         request=request,
     )
     return _serialize_file(row, include_full_text=True)

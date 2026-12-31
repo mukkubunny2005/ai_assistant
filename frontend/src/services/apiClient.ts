@@ -73,18 +73,46 @@ export async function checkBackendHealth(): Promise<BackendHealthStatus> {
   }
 }
 
+const _GET_CACHE = new Map<string, { expiresAt: number; data: unknown }>();
+const _GET_CACHE_TTL_MS = 15_000;
+
+export function clearApiCache() {
+  _GET_CACHE.clear();
+}
+
 export const apiClient = {
-  get: <T>(path: string, token: string | null) => request<T>(path, { method: 'GET', token }),
-  post: <T>(path: string, body: unknown, token: string | null) =>
-    request<T>(path, {
+  get: async <T>(path: string, token: string | null): Promise<T> => {
+    const cacheKey = `${token ? token.slice(-12) : 'anon'}:${path}`;
+    const hit = _GET_CACHE.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now() && !path.includes('/health')) {
+      return hit.data as T;
+    }
+    const data = await request<T>(path, { method: 'GET', token });
+    if (!path.includes('/health')) {
+      _GET_CACHE.set(cacheKey, { expiresAt: Date.now() + _GET_CACHE_TTL_MS, data });
+    }
+    return data;
+  },
+  post: async <T>(path: string, body: unknown, token: string | null): Promise<T> => {
+    _GET_CACHE.clear();
+    return request<T>(path, {
       method: 'POST',
       token,
       body: body instanceof FormData ? body : JSON.stringify(body),
-    }),
-  patch: <T>(path: string, body: unknown, token: string | null) =>
-    request<T>(path, { method: 'PATCH', token, body: JSON.stringify(body) }),
-  del: <T = void>(path: string, token: string | null) =>
-    request<T>(path, { method: 'DELETE', token }),
+    });
+  },
+  patch: async <T>(path: string, body: unknown, token: string | null): Promise<T> => {
+    _GET_CACHE.clear();
+    return request<T>(path, { method: 'PATCH', token, body: JSON.stringify(body) });
+  },
+  put: async <T>(path: string, body: unknown, token: string | null): Promise<T> => {
+    _GET_CACHE.clear();
+    return request<T>(path, { method: 'PUT', token, body: JSON.stringify(body) });
+  },
+  del: async <T = void>(path: string, token: string | null): Promise<T> => {
+    _GET_CACHE.clear();
+    return request<T>(path, { method: 'DELETE', token });
+  },
 
   async downloadBlob(path: string, token: string | null): Promise<Blob> {
     const headers = new Headers();

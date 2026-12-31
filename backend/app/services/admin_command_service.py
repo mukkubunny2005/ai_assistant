@@ -3,6 +3,7 @@
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 import time
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.session import check_database_ready, run_parallel_queries, seed_platform_defaults
@@ -76,7 +77,10 @@ def build_command_center_telemetry(
             "models": lambda s: s.query(AIModel).all(),
             "usage_logs": lambda s: s.query(UsageLog).order_by(UsageLog.created_at.desc()).all(),
             "test_logs": lambda s: s.query(ProviderTestLog).order_by(ProviderTestLog.created_at.desc()).all(),
-            "conversations": lambda s: s.query(Conversation).order_by(Conversation.updated_at.desc()).all(),
+            "conversation_counts": lambda s: (
+                s.query(func.count(Conversation.id)).scalar() or 0,
+                s.query(func.count(Conversation.id)).filter(Conversation.updated_at >= window_start).scalar() or 0,
+            ),
             "tasks": lambda s: s.query(TaskItem).all(),
             "devices": lambda s: s.query(DeviceRecord).all(),
             "audit_logs": lambda s: s.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(60).all(),
@@ -98,7 +102,7 @@ def build_command_center_telemetry(
     models = res["models"]
     usage_logs = res["usage_logs"]
     test_logs = res["test_logs"]
-    conversations = res["conversations"]
+    total_conversations, active_conversations = res["conversation_counts"]
     tasks = res["tasks"]
     devices = res["devices"]
     audit_logs = res["audit_logs"]
@@ -462,10 +466,8 @@ def build_command_center_telemetry(
             "last_sync_at": last_device_sync.isoformat() if last_device_sync else None,
         },
         "task_and_chat_stats": {
-            "total_conversations": len(conversations),
-            "active_conversations": sum(
-                1 for c in conversations if (_as_utc(c.updated_at) or now) >= window_start
-            ),
+            "total_conversations": int(total_conversations),
+            "active_conversations": int(active_conversations),
             "total_tasks": len(tasks),
             "pending_tasks": sum(
                 1 for t in tasks if t.status in {"pending", "in_progress", "scheduled"}

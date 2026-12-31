@@ -25,6 +25,8 @@ MIGRATION_FILENAMES: tuple[str, ...] = (
     "003_platform_subscriptions_admin.sql",
     "004_ai_engine_complete.sql",
     "005_files_analytics_mobile.sql",
+    "006_phone_control_permission.sql",
+    "007_blueprint_complete.sql",
 )
 
 _DESTRUCTIVE_SQL_CHECKS: tuple[tuple[str, re.Pattern[str]], ...] = (

@@ -89,6 +89,8 @@ def test_real_sql_migrations_order_and_non_destructive_checks():
         "003_platform_subscriptions_admin.sql",
         "004_ai_engine_complete.sql",
         "005_files_analytics_mobile.sql",
+        "006_phone_control_permission.sql",
+        "007_blueprint_complete.sql",
     ]
     for path in paths:
         apply_migrations.ensure_non_destructive_sql(path.read_text(encoding="utf-8"), path.name)
@@ -229,7 +231,7 @@ def test_apply_migrations_commits_all_three_in_order(monkeypatch, tmp_path, caps
 
     assert code == 0
     assert tx_events == ["begin", "commit"]
-    assert len(executed_sql) == 5
+    assert len(executed_sql) == 7
     assert "Migration 001" in executed_sql[0]
     assert "Migration 002" in executed_sql[1]
     assert "Migration 003" in executed_sql[2]

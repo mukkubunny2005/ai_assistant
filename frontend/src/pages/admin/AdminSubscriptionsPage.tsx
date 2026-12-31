@@ -1,5 +1,6 @@
 import { CreditCard, Edit3, Plus, RefreshCw, RotateCcw, Tags } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import plansHeroArt from '../../assets/images/subscription_plans.jpg';
 import {
   Badge,
   Button,
@@ -312,23 +313,26 @@ export function AdminSubscriptionsPage() {
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-[var(--text-primary)]">Subscription Plans & Payments</h2>
-          <p className="text-xs text-[var(--text-muted)]">
-            Configure Free, Pro, Premium, and custom plans dynamically; inspect & refund transactions.
-          </p>
+    <div className="animate-fade-in space-y-6">
+      <div className="relative overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[#08051B] p-6 text-white">
+        <img src={plansHeroArt} alt="Subscription Plans Showcase" className="absolute inset-0 h-full w-full object-cover opacity-35" />
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold">Subscription Plans &amp; Payments</h2>
+            <p className="mt-1 text-xs text-violet-100/80">
+              Configure Free, Pro, Premium, and custom plans dynamically; inspect &amp; refund transactions.
+            </p>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<RefreshCw className="h-3.5 w-3.5" />}
+            onClick={() => void loadData()}
+            loading={loading}
+          >
+            Refresh
+          </Button>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          icon={<RefreshCw className="h-3.5 w-3.5" />}
-          onClick={() => void loadData()}
-          loading={loading}
-        >
-          Refresh
-        </Button>
       </div>
 
       {error && <ErrorBanner title="Failed to load plans & billing" message={error} />}

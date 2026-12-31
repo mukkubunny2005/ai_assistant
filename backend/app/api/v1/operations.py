@@ -745,3 +745,36 @@ def sync_mobile_device(
         "default_model_id": settings_row.default_model_id if settings_row else None,
         "allowed_models": allowed_models,
     }
+
+
+@router.post("/phone-control/authorize")
+def authorize_phone_control_action(
+    body: dict,
+    request: Request,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Server-side entitlement gate before mobile executes any local Android phone-control action."""
+    ent = resolve_effective_entitlements(db, user_id=user.user_id, email=user.email)
+    if ent.controls.maintenance_mode and user.role != "admin":
+        raise ForbiddenError(ent.controls.maintenance_message or "System is in maintenance mode.")
+    if not ent.effective_features.get("phone_control", False) and user.role != "admin":
+        raise ForbiddenError(
+            "Android Phone Controller requires an active Pro, Premium, or Free Trial subscription. Normal AI chat remains available on the Free Plan."
+        )
+    action_type = str(body.get("action_type") or "unknown").strip()[:64]
+    target = str(body.get("target") or "").strip()[:160]
+    record_audit_log(
+        db,
+        user_id=user.user_id,
+        action="PHONE_CONTROL_AUTHORIZED",
+        resource_type="phone_control",
+        metadata={"action_type": action_type, "target": target, "plan": ent.plan.slug},
+        request=request,
+    )
+    return {
+        "authorized": True,
+        "action_type": action_type,
+        "plan_slug": ent.plan.slug,
+        "execution_note": "Action must be executed locally by the Android Kotlin bridge with explicit user permission.",
+    }

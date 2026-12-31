@@ -1,4 +1,8 @@
-﻿import 'package:material_ui/material_ui.dart';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/theme/app_colors.dart';
 
 class SplashOrbit extends StatelessWidget {
   final Animation<double> rotation;
@@ -14,7 +18,7 @@ class SplashOrbit extends StatelessWidget {
       animation: rotation,
       builder: (context, child) {
         return Transform.rotate(
-          angle: rotation.value,
+          angle: rotation.value * 2 * math.pi,
           child: child,
         );
       },
@@ -23,6 +27,27 @@ class SplashOrbit extends StatelessWidget {
         width: 310,
         height: 310,
         fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) {
+          return Container(
+            width: 280,
+            height: 280,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: AppColors.accent.withValues(alpha: 0.5),
+                width: 2,
+              ),
+              gradient: SweepGradient(
+                colors: [
+                  AppColors.primary.withValues(alpha: 0.05),
+                  AppColors.cyan.withValues(alpha: 0.4),
+                  AppColors.primary.withValues(alpha: 0.65),
+                  AppColors.primary.withValues(alpha: 0.05),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }

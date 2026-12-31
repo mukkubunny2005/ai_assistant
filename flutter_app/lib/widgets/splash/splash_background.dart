@@ -1,5 +1,7 @@
 ﻿import 'package:material_ui/material_ui.dart';
 
+import '../../core/theme/app_colors.dart';
+
 class SplashBackground extends StatelessWidget {
   const SplashBackground({super.key});
 
@@ -12,22 +14,23 @@ class SplashBackground extends StatelessWidget {
           'assets/images/background.png',
           fit: BoxFit.cover,
           errorBuilder: (context, error, stackTrace) {
-            return const ColoredBox(
-              color: Color(0xFF090719),
-            );
+            return const ColoredBox(color: AppColors.background);
           },
         ),
-        Container(
-          color: const Color(0xCC090719),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: AppColors.background.withValues(alpha: 0.78),
+          ),
         ),
-        const DecoratedBox(
+        DecoratedBox(
           decoration: BoxDecoration(
             gradient: RadialGradient(
               center: Alignment.center,
-              radius: 0.8,
+              radius: 0.85,
               colors: [
-                Color(0x443F20A8),
-                Color(0x00090719),
+                AppColors.secondary.withValues(alpha: 0.36),
+                AppColors.primary.withValues(alpha: 0.14),
+                Colors.transparent,
               ],
             ),
           ),

@@ -1,16 +1,15 @@
 import {
-  Bell,
   ChevronLeft,
   ChevronRight,
+  Lock,
   LogOut,
   Menu,
-  MessageSquarePlus,
   Moon,
-  Power,
   Search,
   Settings,
+  ShieldCheck,
   Sun,
-  User,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -24,16 +23,7 @@ import { BRAND_ICON, NAV_GROUPS, NAV_ITEMS } from './navigation';
 export function AppShell({ children }: { children: ReactNode }) {
   const { theme, toggleTheme } = useTheme();
   const { addToast } = useToast();
-  const {
-    aiConfig,
-    providers,
-    models,
-    notifications,
-    userSettings,
-    backendHealth,
-    entitlements,
-    signOutAll,
-  } = useAppState();
+  const { userSettings, backendHealth, entitlements, signOutAll } = useAppState();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [globalQuery, setGlobalQuery] = useState('');
@@ -52,25 +42,27 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.clearInterval(timer);
   }, []);
 
-  const isAdmin = entitlements?.user.role === 'admin';
   const searchMatches =
     globalQuery.trim().length > 0
       ? NAV_ITEMS.filter(
           (item) =>
-            (!item.adminOnly || isAdmin) &&
-            (item.label.toLowerCase().includes(globalQuery.trim().toLowerCase()) ||
-              item.description.toLowerCase().includes(globalQuery.trim().toLowerCase())),
+            item.label.toLowerCase().includes(globalQuery.trim().toLowerCase()) ||
+            item.description.toLowerCase().includes(globalQuery.trim().toLowerCase()),
         ).slice(0, 6)
       : [];
-  const unreadCount = notifications.filter((n) => !n.isRead).length;
-  const activeProvider = providers.find((p) => p.id === aiConfig.defaultProviderId);
-  const activeModel = models.find((m) => m.id === aiConfig.defaultModelId);
-  const currentNav = NAV_ITEMS.find((item) => item.path === location.pathname);
+
+  const currentNav =
+    NAV_ITEMS.find((item) => item.path === location.pathname) ??
+    (location.pathname === '/admin/ai-engine'
+      ? NAV_ITEMS.find((item) => item.path === '/admin/providers')
+      : location.pathname === '/admin/settings'
+        ? NAV_ITEMS.find((item) => item.path === '/admin/controls')
+        : undefined);
   const BrandIcon = BRAND_ICON;
 
   const handleLogout = async () => {
     await signOutAll();
-    addToast({ title: 'Signed out', type: 'info' });
+    addToast({ title: 'Signed out of Super Admin Console', type: 'info' });
     navigate('/auth');
   };
 
@@ -78,7 +70,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-4">
         <Link
-          to="/"
+          to="/admin"
           onClick={() => isMobile && setMobileOpen(false)}
           className="flex items-center gap-2.5 overflow-hidden"
         >
@@ -90,8 +82,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               <div className="truncate text-sm font-bold tracking-tight text-[var(--text-primary)]">
                 AI Controller
               </div>
-              <div className="truncate text-[11px] text-[var(--accent-neon)]">
-                Web Control Center
+              <div className="truncate text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-neon)]">
+                Super Admin Console
               </div>
             </div>
           )}
@@ -117,11 +109,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
       </div>
 
-      <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label="Primary navigation">
+      <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label="Admin Console navigation">
         {NAV_GROUPS.map((group) => {
-          const groupItems = NAV_ITEMS.filter(
-            (item) => item.group === group && (!item.adminOnly || isAdmin),
-          );
+          const groupItems = NAV_ITEMS.filter((item) => item.group === group);
           if (groupItems.length === 0) return null;
           return (
             <div key={group} className="space-y-1">
@@ -136,13 +126,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <NavLink
                     key={item.path}
                     to={item.path}
-                    end={item.path === '/'}
+                    end={item.path === '/admin'}
                     onClick={() => isMobile && setMobileOpen(false)}
                     title={sidebarCollapsed && !isMobile ? item.label : undefined}
                     className={({ isActive }) =>
                       `neon-focus flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-all ${
                         isActive
-                          ? 'border border-[var(--border-strong)] bg-gradient-to-r from-violet-600/20 to-purple-600/10 text-[var(--text-primary)] shadow-[0_0_16px_-6px_rgba(139,92,246,0.55)]'
+                          ? 'border border-[var(--border-strong)] bg-gradient-to-r from-violet-600/22 to-purple-600/12 text-[var(--text-primary)] shadow-[0_0_16px_-6px_rgba(139,92,246,0.6)]'
                           : 'border border-transparent text-[var(--text-muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--text-primary)]'
                       }`
                     }
@@ -150,11 +140,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <Icon className="h-4 w-4 shrink-0 text-[var(--accent-neon)]" />
                     {(!sidebarCollapsed || isMobile) && (
                       <span className="flex-1 truncate">{item.label}</span>
-                    )}
-                    {item.path === '/notifications' && unreadCount > 0 && (!sidebarCollapsed || isMobile) && (
-                      <span className="rounded-full bg-violet-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                        {unreadCount}
-                      </span>
                     )}
                   </NavLink>
                 );
@@ -166,23 +151,24 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <div className="border-t border-[var(--border-subtle)] p-3">
         {!sidebarCollapsed || isMobile ? (
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 p-3 text-xs">
+          <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 p-3 text-xs">
             <div className="flex items-center justify-between">
-              <span className="font-medium text-[var(--text-secondary)]">Backend API</span>
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
+                <Lock className="h-3 w-3 text-emerald-400" />
+                Single Admin
+              </span>
               <Badge variant={backendHealth.online ? 'success' : 'danger'}>
-                {backendHealth.online ? 'Online' : 'Offline'}
+                {backendHealth.online ? 'API Live' : 'Offline'}
               </Badge>
             </div>
-            <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-              {backendHealth.online
-                ? `DB: ${backendHealth.databaseMode ?? 'connected'}`
-                : 'Start FastAPI on 127.0.0.1:8000'}
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Zero access to private chats, files, OTPs, or phone contents.
             </p>
           </div>
         ) : (
           <div className="flex justify-center">
             <Badge variant={backendHealth.online ? 'success' : 'danger'}>
-              {backendHealth.online ? 'API' : 'OFF'}
+              {backendHealth.online ? 'ON' : 'OFF'}
             </Badge>
           </div>
         )}
@@ -194,7 +180,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="flex min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <aside
         className={`hidden shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] transition-all duration-200 lg:block ${
-          sidebarCollapsed ? 'w-[74px]' : 'w-64'
+          sidebarCollapsed ? 'w-[74px]' : 'w-68'
         }`}
       >
         <div className="sticky top-0 h-screen">{renderNavContent(false)}</div>
@@ -224,9 +210,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Menu className="h-4 w-4" />
             </button>
             <div className="min-w-0">
-              <h1 className="truncate text-base font-semibold text-[var(--text-primary)] sm:text-lg">
-                {currentNav?.label ?? 'AI Controller'}
-              </h1>
+              <div className="flex items-center gap-2">
+                <h1 className="truncate text-base font-semibold text-[var(--text-primary)] sm:text-lg">
+                  {currentNav?.label ?? 'Admin Console'}
+                </h1>
+              </div>
               {currentNav?.description && (
                 <p className="hidden truncate text-xs text-[var(--text-muted)] sm:block">
                   {currentNav.description}
@@ -249,8 +237,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                       setGlobalQuery('');
                     }
                   }}
-                  placeholder="Search modules..."
-                  aria-label="Global Search"
+                  placeholder="Jump to admin page..."
+                  aria-label="Search admin sections"
                   className="w-36 bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none lg:w-44"
                 />
               </div>
@@ -274,69 +262,18 @@ export function AppShell({ children }: { children: ReactNode }) {
               )}
             </div>
 
-            <span
-              className="hidden items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 px-2.5 py-1 text-[11px] xl:inline-flex"
-              title="Real-time System Status"
+            <Link
+              to="/admin/security"
+              className="hidden items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-400 xl:inline-flex"
+              title="Privacy Boundary Verified"
             >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  !backendHealth.online
-                    ? 'bg-rose-500'
-                    : backendHealth.databaseMode === 'supabase_postgresql'
-                      ? 'bg-emerald-500'
-                      : 'bg-amber-400'
-                }`}
-              />
-              <span className="text-[var(--text-secondary)]">
-                {!backendHealth.online
-                  ? 'System Offline'
-                  : backendHealth.databaseMode === 'supabase_postgresql'
-                    ? 'System Connected'
-                    : 'Local Fallback'}
-              </span>
-            </span>
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Privacy Protected
+            </Link>
 
             <span className="hidden text-[11px] text-[var(--text-muted)] 2xl:inline">
               {clockText}
             </span>
-
-            {entitlements && (
-              <Link
-                to="/subscription"
-                className="hidden items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--accent-soft)]/50 px-2.5 py-1 text-xs font-medium text-[var(--accent-neon)] sm:inline-flex"
-                title="View Plan & Usage"
-              >
-                <span>{entitlements.is_trial ? 'Trial' : entitlements.plan.name}</span>
-                {isAdmin && <span className="text-[10px] opacity-80">• Admin</span>}
-              </Link>
-            )}
-
-            <Link
-              to="/ai-config"
-              className="hidden items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3 py-1.5 text-xs sm:inline-flex"
-              title="AI Engine Status"
-            >
-              <Power
-                className={`h-3.5 w-3.5 ${
-                  aiConfig.aiEnabled ? 'text-emerald-400' : 'text-amber-400'
-                }`}
-              />
-              <span className="font-medium text-[var(--text-secondary)]">
-                AI {aiConfig.aiEnabled ? 'Active' : 'Paused'}
-              </span>
-              <span className="text-[var(--text-muted)]">·</span>
-              <span className="max-w-[130px] truncate text-[var(--accent-neon)]">
-                {activeModel?.displayName ?? activeProvider?.displayName ?? 'Unconfigured'}
-              </span>
-            </Link>
-
-            <Link
-              to="/chat"
-              className="neon-focus inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 px-3 py-1.5 text-xs font-medium text-white shadow-[0_0_16px_-4px_rgba(139,92,246,0.5)] hover:from-violet-500 hover:to-purple-500"
-            >
-              <MessageSquarePlus className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Chat</span>
-            </Link>
 
             <button
               type="button"
@@ -348,35 +285,22 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
 
             <Link
-              to="/notifications"
-              aria-label="Notifications"
-              className="neon-focus relative rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-2 text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-            >
-              <Bell className="h-4 w-4" />
-              {unreadCount > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-violet-500 px-1 text-[10px] font-bold text-white">
-                  {unreadCount}
-                </span>
-              )}
-            </Link>
-
-            <Link
-              to={isAdmin ? '/admin/controls' : '/settings'}
-              title={isAdmin ? 'Admin Settings & Controls' : 'System Settings'}
-              aria-label="Admin Settings"
+              to="/admin/controls"
+              title="System Settings"
+              aria-label="System Settings"
               className="neon-focus rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-2 text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
               <Settings className="h-4 w-4" />
             </Link>
 
             <Link
-              to="/settings"
-              title={userSettings.email || 'Account Settings'}
+              to="/admin/profile"
+              title={userSettings.email || 'Single Super Admin Profile'}
               className="neon-focus hidden items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-2.5 py-1.5 text-xs text-[var(--text-secondary)] hover:border-[var(--border-strong)] md:inline-flex"
             >
-              <User className="h-3.5 w-3.5 text-[var(--accent-neon)]" />
+              <UserCheck className="h-3.5 w-3.5 text-[var(--accent-neon)]" />
               <span className="max-w-[130px] truncate">
-                {userSettings.fullName || userSettings.email || 'Account'}
+                {userSettings.fullName || 'Super Admin'}
               </span>
             </Link>
 
@@ -401,21 +325,13 @@ export function AppShell({ children }: { children: ReactNode }) {
           {entitlements?.app_controls.emergency_ai_stop && (
             <div className="rounded-2xl border border-rose-500/40 bg-rose-500/12 px-4 py-3 text-xs text-rose-300">
               <span className="font-semibold">Emergency AI Stop Active: </span>
-              AI generation requests are temporarily halted by an administrator.
+              AI inference requests are temporarily halted across the platform.
             </div>
           )}
           {entitlements?.app_controls.maintenance_mode && (
             <div className="rounded-2xl border border-amber-500/40 bg-amber-500/12 px-4 py-3 text-xs text-amber-300">
-              <span className="font-semibold">Maintenance Notice: </span>
+              <span className="font-semibold">Maintenance Mode Active: </span>
               {entitlements.app_controls.maintenance_message}
-            </div>
-          )}
-          {entitlements?.app_controls.announcement_active && entitlements.app_controls.announcement_title && (
-            <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--accent-soft)]/50 px-4 py-3 text-xs text-[var(--text-primary)]">
-              <span className="font-semibold text-[var(--accent-neon)]">
-                {entitlements.app_controls.announcement_title}:{' '}
-              </span>
-              <span>{entitlements.app_controls.announcement_body}</span>
             </div>
           )}
           {children}

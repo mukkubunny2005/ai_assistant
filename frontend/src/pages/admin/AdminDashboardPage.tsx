@@ -1,5 +1,8 @@
-import { Activity, DollarSign, RefreshCw, Server, ShieldAlert, Users } from 'lucide-react';
+import { Activity, DollarSign, Lock, RefreshCw, Server, ShieldAlert, ShieldCheck, Users } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import heroArt from '../../assets/images/ai_assistant_hero.jpg';
+import { GlowProgressBars, PlanDonutChart } from '../../components/admin/NeonCharts';
 import {
   Badge,
   Button,
@@ -12,7 +15,7 @@ import {
   type TableColumn,
 } from '../../components/ui';
 import { useAppState } from '../../contexts/appStateStore';
-import { apiClient } from '../../services/apiClient';
+import { apiClient, clearApiCache } from '../../services/apiClient';
 
 interface ProviderHealthRow {
   id: string;
@@ -174,23 +177,40 @@ export function AdminDashboardPage() {
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-[var(--text-primary)]">Admin Command Dashboard</h2>
-          <p className="text-xs text-[var(--text-muted)]">
-            Live multi-tenant telemetry from Supabase PostgreSQL / FastAPI records.
-          </p>
+    <div className="animate-fade-in space-y-6">
+      <div className="relative overflow-hidden rounded-3xl border border-[var(--border-strong)] bg-[#08051B] p-6 text-white shadow-[0_18px_50px_-20px_rgba(124,58,237,0.55)]">
+        <img src={heroArt} alt="AI Controller Executive Core" className="absolute inset-0 h-full w-full object-cover opacity-40" />
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wider text-violet-300">
+              <ShieldCheck className="h-4 w-4 text-cyan-300" />
+              Admin Command Dashboard
+              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px]">Aggregate Metrics Only</span>
+            </div>
+            <h2 className="text-2xl font-bold tracking-tight">AI Controller Platform Overview</h2>
+            <p className="max-w-xl text-xs text-violet-100/80">
+              Real-time sanitized telemetry across users, plans, billing, 14 AI providers &amp; security posture — zero private chats, files, or OTPs exposed.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="success">
+              <Lock className="h-3 w-3" />
+              Single Super Admin
+            </Badge>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<RefreshCw className="h-3.5 w-3.5" />}
+              onClick={() => {
+                clearApiCache();
+                void loadDashboard();
+              }}
+              loading={loading}
+            >
+              Refresh Telemetry
+            </Button>
+          </div>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          icon={<RefreshCw className="h-3.5 w-3.5" />}
-          onClick={() => void loadDashboard()}
-          loading={loading}
-        >
-          Refresh Telemetry
-        </Button>
       </div>
 
       {error && <ErrorBanner title="Failed to load dashboard telemetry" message={error} />}
@@ -255,6 +275,63 @@ export function AdminDashboardPage() {
                 <p className="text-xs text-[var(--text-muted)]">
                   Failed executions: {data.ai_usage.failed_requests}
                 </p>
+              </CardBody>
+            </Card>
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+            <Card>
+              <CardHeader
+                title="Subscription Tier Distribution"
+                subtitle="Live breakdown across Free, Trial, Paid & Downgraded accounts"
+                icon={<Users className="h-4 w-4" />}
+              />
+              <CardBody>
+                <PlanDonutChart
+                  centerValue={data.users.total_registered}
+                  centerLabel="Users"
+                  segments={[
+                    { label: 'Paid Active', value: data.users.paid, color: '#22c55e' },
+                    { label: 'Free Trial', value: data.users.trial, color: '#a855f7' },
+                    { label: 'Free Base', value: data.users.free, color: '#38bdf8' },
+                    { label: 'Downgraded', value: data.users.expired_or_downgraded, color: '#f59e0b' },
+                  ]}
+                />
+              </CardBody>
+            </Card>
+
+            <Card>
+              <CardHeader
+                title="AI Traffic & Reliability"
+                subtitle="Aggregate request health across configured providers"
+                icon={<Activity className="h-4 w-4" />}
+              />
+              <CardBody className="space-y-4">
+                <GlowProgressBars
+                  items={[
+                    {
+                      label: 'Successful Requests',
+                      value: Math.max(0, data.ai_usage.total_requests - data.ai_usage.failed_requests),
+                      color: 'linear-gradient(90deg, #7c3aed 0%, #22c55e 100%)',
+                    },
+                    {
+                      label: 'Failed Executions',
+                      value: data.ai_usage.failed_requests,
+                      color: 'linear-gradient(90deg, #f59e0b 0%, #ef4444 100%)',
+                    },
+                    {
+                      label: 'Paid Transactions',
+                      value: data.revenue.paid_transactions,
+                      color: 'linear-gradient(90deg, #38bdf8 0%, #8b5cf6 100%)',
+                    },
+                  ]}
+                />
+                <div className="flex flex-wrap gap-2 pt-1 text-xs">
+                  <Link to="/admin/providers" className="rounded-lg border border-[var(--border-subtle)] bg-[var(--accent-soft)] px-2.5 py-1 font-medium text-[var(--accent-neon)]">AI Engine →</Link>
+                  <Link to="/admin/security" className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-medium text-[var(--text-secondary)]">Privacy Checks →</Link>
+                  <Link to="/admin/health" className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-medium text-[var(--text-secondary)]">System Health →</Link>
+                  <Link to="/admin/support" className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-medium text-[var(--text-secondary)]">Support Queue →</Link>
+                </div>
               </CardBody>
             </Card>
           </div>

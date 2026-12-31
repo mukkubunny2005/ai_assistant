@@ -340,6 +340,7 @@ class GlobalAppControl(Base):
             "personal_memory": True,
             "automations": True,
             "excel_export": True,
+            "phone_control": True,
         },
     )
     provider_availability: Mapped[dict] = mapped_column(

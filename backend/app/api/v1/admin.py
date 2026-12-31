@@ -9,11 +9,13 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError, NotFoundError
 from app.core.rate_limit import enforce_rate_limit
 from app.core.security import AuthenticatedUser, invalidate_user_cache, require_admin
-from app.db.session import get_db, seed_platform_defaults
+from app.db.session import get_db, run_parallel_queries, seed_platform_defaults
 from app.models.entities import (
     AIModel,
     AIProvider,
     AdminAuditLog,
+    ApiCredential,
+    ApiKeyModelAccess,
     GlobalAppControl,
     NotificationItem,
     PaymentRecord,
@@ -159,9 +161,32 @@ def broadcast_system_notification(
 def get_admin_dashboard(db: Session = Depends(get_db)):
     seed_platform_defaults(db)
     now = datetime.now(timezone.utc)
-    profiles = db.query(Profile).all()
-    plans = {p.id: p for p in db.query(SubscriptionPlan).all()}
-    subscriptions = db.query(UserSubscription).order_by(UserSubscription.created_at.desc()).all()
+    fetched = run_parallel_queries(
+        db,
+        {
+            "profiles": lambda s: s.query(Profile).all(),
+            "plans": lambda s: {p.id: p for p in s.query(SubscriptionPlan).all()},
+            "subscriptions": lambda s: s.query(UserSubscription).order_by(UserSubscription.created_at.desc()).all(),
+            "payments_agg": lambda s: (
+                s.query(func.coalesce(func.sum(PaymentRecord.amount_cents), 0)).filter(PaymentRecord.status == "paid").scalar() or 0,
+                s.query(func.count(PaymentRecord.id)).filter(PaymentRecord.status == "paid").scalar() or 0,
+                s.query(func.count(PaymentRecord.id)).scalar() or 0,
+            ),
+            "usage_agg": lambda s: (
+                s.query(func.count(UsageLog.id)).scalar() or 0,
+                s.query(func.count(UsageLog.id)).filter(UsageLog.status == "failed").scalar() or 0,
+            ),
+            "providers": lambda s: s.query(AIProvider).all(),
+            "recent_audits": lambda s: s.query(AdminAuditLog).order_by(AdminAuditLog.created_at.desc()).limit(10).all(),
+        },
+    )
+    profiles = fetched["profiles"]
+    plans = fetched["plans"]
+    subscriptions = fetched["subscriptions"]
+    total_revenue_cents, paid_transactions_count, total_payments = fetched["payments_agg"]
+    total_ai_requests, failed_ai_requests = fetched["usage_agg"]
+    providers = fetched["providers"]
+    recent_audits = fetched["recent_audits"]
     latest_sub: dict[str, UserSubscription] = {}
     for s in subscriptions:
         if s.user_id not in latest_sub:
@@ -179,48 +204,29 @@ def get_admin_dashboard(db: Session = Depends(get_db)):
     for p in profiles:
         sub = latest_sub.get(p.id)
         if sub is None:
-            ent = resolve_effective_entitlements(db, user_id=p.id, email=p.email)
-            is_trial = ent.is_trial
-            plan_slug = ent.plan.slug
-            sub_status = ent.subscription.status
-            is_downgraded = ent.is_downgraded_to_free
-        else:
-            exp_dt = sub.expires_at
-            if exp_dt is not None and exp_dt.tzinfo is None:
-                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-            if sub.status in {"trial", "active"} and exp_dt is not None and exp_dt <= now:
-                ent = resolve_effective_entitlements(db, user_id=p.id, email=p.email)
-                is_trial = ent.is_trial
-                plan_slug = ent.plan.slug
-                sub_status = ent.subscription.status
-                is_downgraded = ent.is_downgraded_to_free
-            else:
-                plan_obj = plans.get(sub.plan_id)
-                plan_slug = plan_obj.slug if plan_obj else "free"
-                sub_status = sub.status
-                is_trial = sub.status == "trial" and (exp_dt is None or exp_dt > now)
-                is_downgraded = sub.status == "expired" or sub.auto_downgraded_at is not None
+            free_users += 1
+            continue
+        exp_dt = sub.expires_at
+        if exp_dt is not None and exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+        plan_obj = plans.get(sub.plan_id)
+        plan_slug = plan_obj.slug if plan_obj else "free"
+        sub_status = sub.status
+        is_expired_now = sub.status in {"trial", "active"} and exp_dt is not None and exp_dt <= now
+        is_trial = sub.status == "trial" and not is_expired_now
+        is_downgraded = sub.status == "expired" or sub.auto_downgraded_at is not None or is_expired_now
 
         if is_trial:
             trial_users += 1
-        elif plan_slug in {"pro", "premium"} and sub_status == "active":
+        elif plan_slug in {"pro", "premium"} and sub_status == "active" and not is_expired_now:
             paid_users += 1
         else:
             free_users += 1
         if is_downgraded:
             expired_users += 1
 
-    paid_payments = db.query(PaymentRecord).filter(PaymentRecord.status == "paid").all()
-    total_revenue_cents = sum(p.amount_cents for p in paid_payments)
-    total_payments = db.query(PaymentRecord).count()
-
-    total_ai_requests = db.query(UsageLog).count()
-    failed_ai_requests = db.query(UsageLog).filter(UsageLog.status == "failed").count()
-
-    providers = db.query(AIProvider).all()
-    recent_audits = (
-        db.query(AdminAuditLog).order_by(AdminAuditLog.created_at.desc()).limit(10).all()
-    )
+    paid_payments_len = int(paid_transactions_count)
+    paid_payments = [None] * paid_payments_len
 
     return {
         "users": {
@@ -670,7 +676,12 @@ def admin_refund_payment(
 @router.get("/providers")
 def admin_list_providers(db: Session = Depends(get_db)):
     providers = db.query(AIProvider).order_by(AIProvider.created_at.desc()).all()
-    models = db.query(AIModel).all()
+    models = (
+        db.query(AIModel)
+        .filter(AIModel.source == "manual")
+        .order_by(AIModel.is_default.desc(), AIModel.is_enabled.desc(), AIModel.display_name.asc())
+        .all()
+    )
     test_errors = db.query(ProviderTestLog).filter(ProviderTestLog.status == "failed").count()
     return {
         "providers": [
@@ -693,8 +704,11 @@ def admin_list_providers(db: Session = Depends(get_db)):
                 "provider_id": m.provider_id,
                 "model_identifier": m.model_identifier,
                 "display_name": m.display_name,
+                "source": m.source,
                 "is_enabled": m.is_enabled,
                 "is_default": m.is_default,
+                "last_tested_at": m.last_tested_at,
+                "last_error_summary": m.last_error_summary,
                 "allowed_plan_slugs": m.allowed_plan_slugs,
             }
             for m in models
@@ -801,6 +815,94 @@ def admin_update_model_access(
         ip_address=request.client.host if request.client else None,
     )
     return {"id": model.id, "is_enabled": model.is_enabled, "allowed_plan_slugs": model.allowed_plan_slugs}
+
+
+@router.delete("/providers/{provider_id}")
+def admin_delete_provider(
+    provider_id: str,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    provider = db.get(AIProvider, provider_id)
+    if provider is None:
+        raise NotFoundError("Provider not found.")
+    display_name = provider.display_name
+    db.query(ApiKeyModelAccess).filter(ApiKeyModelAccess.provider_id == provider.id).delete(
+        synchronize_session=False
+    )
+    db.query(AIModel).filter(AIModel.provider_id == provider.id).delete(
+        synchronize_session=False
+    )
+    db.query(ApiCredential).filter(ApiCredential.provider_id == provider.id).delete(
+        synchronize_session=False
+    )
+    db.delete(provider)
+    db.commit()
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="ADMIN_PROVIDER_DELETED",
+        target_type="ai_providers",
+        target_id=provider_id,
+        details={"display_name": display_name},
+        ip_address=request.client.host if request.client else None,
+    )
+    return {"deleted": True, "id": provider_id}
+
+
+@router.delete("/models/{model_id}")
+def admin_delete_model(
+    model_id: str,
+    request: Request,
+    admin: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    model = db.get(AIModel, model_id)
+    if model is None:
+        raise NotFoundError("Model not found.")
+    identifier = model.model_identifier
+    parent_provider_id = model.provider_id
+    db.query(ApiKeyModelAccess).filter(ApiKeyModelAccess.model_id == model.id).delete(
+        synchronize_session=False
+    )
+    db.delete(model)
+    db.flush()
+
+    # If removing this model leaves the parent provider with zero manual models,
+    # remove the empty parent provider so removed models never linger in Configured Providers.
+    provider_deleted = False
+    remaining_manual = (
+        db.query(AIModel)
+        .filter(AIModel.provider_id == parent_provider_id, AIModel.source == "manual")
+        .count()
+    )
+    if remaining_manual == 0:
+        parent_provider = db.get(AIProvider, parent_provider_id)
+        if parent_provider is not None:
+            db.query(ApiKeyModelAccess).filter(
+                ApiKeyModelAccess.provider_id == parent_provider_id
+            ).delete(synchronize_session=False)
+            db.query(AIModel).filter(AIModel.provider_id == parent_provider_id).delete(
+                synchronize_session=False
+            )
+            db.query(ApiCredential).filter(
+                ApiCredential.provider_id == parent_provider_id
+            ).delete(synchronize_session=False)
+            db.delete(parent_provider)
+            provider_deleted = True
+
+    db.commit()
+    record_admin_audit(
+        db,
+        admin_user_id=admin.user_id,
+        action="ADMIN_MODEL_DELETED",
+        target_type="ai_models",
+        target_id=model_id,
+        details={"model_identifier": identifier, "provider_deleted": provider_deleted},
+        ip_address=request.client.host if request.client else None,
+    )
+    return {"deleted": True, "id": model_id, "provider_deleted": provider_deleted}
 
 
 @router.get("/analytics")

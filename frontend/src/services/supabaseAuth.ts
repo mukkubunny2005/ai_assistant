@@ -8,6 +8,7 @@ import { API_BASE_URL } from './apiClient';
 
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
 const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) ?? '';
+const SESSION_STORAGE_KEY = 'ai_ctrl_auth_session_v1';
 
 export const isSupabaseAuthConfigured = Boolean(
   SUPABASE_URL &&
@@ -170,4 +171,67 @@ export async function listMfaFactors(accessToken: string): Promise<Array<{ id: s
 export async function signOutSession(accessToken: string): Promise<void> {
   if (!isSupabaseAuthConfigured || !accessToken) return;
   await authFetch('/logout', { method: 'POST', token: accessToken }).catch(() => undefined);
+}
+
+/** Persist only the short-lived Supabase Auth session (never provider API keys or secrets). */
+export function saveAuthSession(session: SupabaseSession): void {
+  try {
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadAuthSession(): SupabaseSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SupabaseSession>;
+    if (!parsed?.accessToken || !parsed?.user?.email) return null;
+    return {
+      accessToken: parsed.accessToken,
+      refreshToken: parsed.refreshToken ?? '',
+      expiresAt: parsed.expiresAt ?? 0,
+      user: {
+        id: parsed.user.id ?? '',
+        email: parsed.user.email,
+        fullName: parsed.user.fullName,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearAuthSession(): void {
+  try {
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export async function refreshAuthSession(refreshToken: string): Promise<SupabaseSession> {
+  const data = await authFetch<{
+    access_token: string;
+    refresh_token?: string;
+    expires_at?: number;
+    expires_in?: number;
+    user: { id: string; email?: string; user_metadata?: { full_name?: string } };
+  }>('/token?grant_type=refresh_token', {
+    method: 'POST',
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+  const next: SupabaseSession = {
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token ?? refreshToken,
+    expiresAt: data.expires_at ?? Math.floor(Date.now() / 1000) + (data.expires_in ?? 3600),
+    user: {
+      id: data.user.id,
+      email: data.user.email ?? '',
+      fullName: data.user.user_metadata?.full_name,
+    },
+  };
+  saveAuthSession(next);
+  return next;
 }

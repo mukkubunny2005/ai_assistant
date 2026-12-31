@@ -1,6 +1,7 @@
-import { ArrowRight, Bot, KeyRound, ShieldAlert } from 'lucide-react';
+import { ArrowRight, Bot, CheckCircle2, KeyRound, Lock, ShieldAlert, ShieldCheck, Smartphone } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import loginHeroArt from '../assets/images/admin_login_hero.jpg';
 import { Badge, Button, Card, CardBody, ErrorBanner, Input } from '../components/ui';
 import { useAppState } from '../contexts/appStateStore';
 import { useTheme } from '../contexts/themeStore';
@@ -9,20 +10,24 @@ import {
   isSupabaseAuthConfigured,
   listMfaFactors,
   requestPasswordRecovery,
+  saveAuthSession,
   signInWithPassword,
-  signUpWithEmail,
   verifyTotpMfa,
+  type SupabaseSession,
 } from '../services/supabaseAuth';
 
-type AuthMode = 'login' | 'register' | 'recover' | 'mfa';
+type AuthMode = 'login' | 'recover' | 'mfa';
 
+/**
+ * Single Super Admin Console Sign-In (PDF pp. 3, 11–12).
+ * Public Admin registration, Add Admin, and multi-admin role management are strictly prohibited.
+ */
 export function AuthPage() {
   const [mode, setMode] = useState<AuthMode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [fullName, setFullName] = useState('');
   const [mfaCode, setMfaCode] = useState('');
-  const [pendingToken, setPendingToken] = useState<string | null>(null);
+  const [pendingSession, setPendingSession] = useState<SupabaseSession | null>(null);
   const [pendingFactorId, setPendingFactorId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,16 +37,17 @@ export function AuthPage() {
   const { addToast } = useToast();
   const navigate = useNavigate();
 
-  const completeSignIn = (token: string, userEmail: string, name?: string) => {
-    setAccessToken(token);
+  const completeSignIn = (session: SupabaseSession) => {
+    saveAuthSession(session);
+    setAccessToken(session.accessToken);
     setUserSettings((prev) => ({
       ...prev,
-      email: userEmail,
-      fullName: name || prev.fullName || userEmail.split('@')[0],
+      email: session.user.email,
+      fullName: session.user.fullName || prev.fullName || 'Super Admin',
     }));
     setAuthenticated(true);
-    addToast({ title: 'Signed in via Supabase Auth', type: 'success' });
-    navigate('/');
+    addToast({ title: 'Signed in to Super Admin Console', type: 'success' });
+    navigate('/admin');
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -56,7 +62,7 @@ export function AuthPage() {
     }
 
     if (mode !== 'mfa' && (!email.trim() || !email.includes('@'))) {
-      setError('Please enter a valid email address.');
+      setError('Please enter a valid Super Admin email address.');
       return;
     }
 
@@ -67,34 +73,24 @@ export function AuthPage() {
         const factors = await listMfaFactors(session.accessToken).catch(() => []);
         const verifiedTotp = factors.find((f) => f.status === 'verified');
         if (verifiedTotp) {
-          setPendingToken(session.accessToken);
+          setPendingSession(session);
           setPendingFactorId(verifiedTotp.id);
           setMode('mfa');
           return;
         }
-        completeSignIn(session.accessToken, session.user.email, session.user.fullName);
-        return;
-      }
-
-      if (mode === 'register') {
-        if (!fullName.trim() || password.length < 8) {
-          setError('Provide your full name and a password of at least 8 characters.');
-          return;
-        }
-        const session = await signUpWithEmail(email.trim(), password, fullName.trim());
-        completeSignIn(session.accessToken, session.user.email, session.user.fullName);
+        completeSignIn(session);
         return;
       }
 
       if (mode === 'recover') {
         await requestPasswordRecovery(email.trim());
-        addToast({ title: 'Password recovery email sent', type: 'success' });
+        addToast({ title: 'If the account exists, a recovery link was sent', type: 'success' });
         setMode('login');
         return;
       }
 
       if (mode === 'mfa') {
-        if (!pendingToken || !pendingFactorId) {
+        if (!pendingSession || !pendingFactorId) {
           setError('Sign in with email and password first to start MFA verification.');
           return;
         }
@@ -103,11 +99,11 @@ export function AuthPage() {
           return;
         }
         const { accessToken: upgradedToken } = await verifyTotpMfa(
-          pendingToken,
+          pendingSession.accessToken,
           pendingFactorId,
           mfaCode.trim(),
         );
-        completeSignIn(upgradedToken, email.trim(), fullName.trim());
+        completeSignIn({ ...pendingSession, accessToken: upgradedToken });
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');
@@ -117,159 +113,181 @@ export function AuthPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col justify-center bg-[var(--bg-canvas)] px-4 py-10">
-      <div className="mx-auto w-full max-w-md space-y-5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-purple-700 text-white shadow-[0_0_24px_-4px_rgba(168,85,247,0.75)]">
-              <Bot className="h-6 w-6" />
+    <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] px-4 py-8">
+      <div className="animate-fade-in grid w-full max-w-5xl overflow-hidden rounded-3xl border border-[var(--border-strong)] shadow-[0_24px_80px_-24px_rgba(124,58,237,0.48)] lg:grid-cols-12">
+        <div className="relative hidden flex-col justify-between overflow-hidden bg-[#08051B] p-8 text-white lg:col-span-6 lg:flex">
+          <img
+            src={loginHeroArt}
+            alt="AI Controller Neon Purple Core"
+            className="absolute inset-0 h-full w-full object-cover opacity-82"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#08051B] via-[#08051B]/55 to-[#08051B]/35" />
+          <div className="relative z-10 flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-purple-700 shadow-[0_0_24px_-4px_rgba(168,85,247,0.85)]">
+              <Bot className="h-6 w-6 text-white" />
             </div>
             <div>
-              <h1 className="text-lg font-bold text-[var(--text-primary)]">AI Controller</h1>
-              <p className="text-xs text-[var(--accent-neon)]">Web Control Center</p>
+              <p className="text-lg font-bold tracking-tight">AI Controller</p>
+              <p className="text-xs text-violet-300">Single Super Admin Console</p>
             </div>
           </div>
-          <Button variant="secondary" size="sm" onClick={toggleTheme}>
-            {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
-          </Button>
+
+          <div className="relative z-10 space-y-4">
+            <h2 className="text-2xl font-bold leading-snug">
+              Privacy-First Operations. Zero Access to Private User Data.
+            </h2>
+            <p className="text-sm text-violet-100/80">
+              Dedicated 16-section operational console for 14 AI providers, Add Model workflows, subscriptions, billing, system health &amp; audit logs.
+            </p>
+            <div className="space-y-2 text-xs text-violet-200/90">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 text-cyan-300" />
+                <span>Admin never reads private chats, files, OTPs, or phone screens</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-violet-300" />
+                <span>AES-256-GCM encrypted &amp; masked provider credentials</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Lock className="h-4 w-4 text-emerald-300" />
+                <span>Single Super Admin singleton + TOTP MFA enforced</span>
+              </div>
+            </div>
+          </div>
         </div>
 
-        {!isSupabaseAuthConfigured && (
-          <ErrorBanner
-            title="Supabase Auth Configuration Required"
-            message="Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in E:\ai_assist_web\frontend\.env (see scripts/setup_local.ps1) and restart Vite."
-          />
-        )}
-
-        <Card>
-          <CardBody className="space-y-5 p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-col justify-center bg-[var(--bg-surface)] p-6 sm:p-10 lg:col-span-6">
+          <div className="mx-auto w-full max-w-md space-y-5">
+            <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                  {mode === 'login' && 'Sign in to Control Center'}
-                  {mode === 'register' && 'Create Account'}
-                  {mode === 'recover' && 'Password Recovery'}
-                  {mode === 'mfa' && 'Two-Factor Authentication (MFA)'}
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  Authenticated via Supabase Auth & verified by FastAPI JWT
-                </p>
+                <h1 className="text-lg font-bold text-[var(--text-primary)]">AI Controller</h1>
+                <p className="text-xs text-[var(--accent-neon)]">Super Admin Console</p>
               </div>
-              <Badge variant={isSupabaseAuthConfigured ? 'success' : 'danger'}>
-                {isSupabaseAuthConfigured ? 'Supabase Ready' : 'Env Required'}
-              </Badge>
+              <Button variant="secondary" size="sm" onClick={toggleTheme}>
+                {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+              </Button>
             </div>
 
-            {error && (
-              <div className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-                <ShieldAlert className="h-4 w-4 shrink-0" />
-                <span>{error}</span>
-              </div>
+            {!isSupabaseAuthConfigured && (
+              <ErrorBanner
+                title="Supabase Auth Configuration Required"
+                message="Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in E:\ai_assist_web\frontend\.env (see scripts/setup_local.ps1) and restart Vite."
+              />
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {mode === 'register' && (
-                <Input
-                  id="auth-fullname"
-                  label="Full Name"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Your name"
-                />
-              )}
+            <Card>
+              <CardBody className="space-y-5 p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                      {mode === 'login' && 'Super Admin Sign In'}
+                      {mode === 'recover' && 'Password Recovery'}
+                      {mode === 'mfa' && 'Two-Factor Authentication (MFA)'}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                      Single-account console — MFA protected
+                    </p>
+                  </div>
+                  <Badge variant="violet">
+                    <Lock className="h-3 w-3" />
+                    1 / 1 Admin
+                  </Badge>
+                </div>
 
-              {mode !== 'mfa' && (
-                <Input
-                  id="auth-email"
-                  type="email"
-                  label="Email Address"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                />
-              )}
+                {error && (
+                  <div className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                    <ShieldAlert className="h-4 w-4 shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                )}
 
-              {(mode === 'login' || mode === 'register') && (
-                <Input
-                  id="auth-password"
-                  type="password"
-                  label="Password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter password"
-                />
-              )}
+                <form onSubmit={handleSubmit} className="space-y-4">
+                  {mode !== 'mfa' && (
+                    <Input
+                      id="auth-email"
+                      type="email"
+                      label="Super Admin Email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="admin@yourdomain.com"
+                    />
+                  )}
 
-              {mode === 'mfa' && (
-                <Input
-                  id="auth-mfa"
-                  label="6-Digit Authenticator Code"
-                  value={mfaCode}
-                  onChange={(e) => setMfaCode(e.target.value)}
-                  placeholder="000000"
-                  maxLength={6}
-                />
-              )}
+                  {mode === 'login' && (
+                    <Input
+                      id="auth-password"
+                      type="password"
+                      label="Password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter password"
+                    />
+                  )}
 
-              <Button
-                type="submit"
-                loading={submitting}
-                disabled={!isSupabaseAuthConfigured}
-                className="w-full"
-                icon={<ArrowRight className="h-4 w-4" />}
-              >
-                {mode === 'login' && 'Sign In'}
-                {mode === 'register' && 'Create Account'}
-                {mode === 'recover' && 'Send Recovery Link'}
-                {mode === 'mfa' && 'Verify MFA Code'}
-              </Button>
-            </form>
+                  {mode === 'mfa' && (
+                    <Input
+                      id="auth-mfa"
+                      label="6-Digit Authenticator Code"
+                      value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value)}
+                      placeholder="000000"
+                      maxLength={6}
+                    />
+                  )}
 
-            <div className="flex flex-wrap items-center gap-3 border-t border-[var(--border-subtle)] pt-3 text-xs text-[var(--text-muted)]">
-              {mode !== 'login' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError(null);
-                    setMode('login');
-                  }}
-                  className="hover:text-[var(--accent-neon)]"
-                >
-                  Sign In
-                </button>
-              )}
-              {mode !== 'register' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError(null);
-                    setMode('register');
-                  }}
-                  className="hover:text-[var(--accent-neon)]"
-                >
-                  Register
-                </button>
-              )}
-              {mode !== 'recover' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError(null);
-                    setMode('recover');
-                  }}
-                  className="hover:text-[var(--accent-neon)]"
-                >
-                  Forgot Password
-                </button>
-              )}
-              {mode === 'mfa' && (
-                <span className="inline-flex items-center gap-1 text-[var(--accent-neon)]">
-                  <KeyRound className="h-3 w-3" /> MFA Required
-                </span>
-              )}
+                  <Button
+                    type="submit"
+                    loading={submitting}
+                    disabled={!isSupabaseAuthConfigured}
+                    className="w-full"
+                    icon={<ArrowRight className="h-4 w-4" />}
+                  >
+                    {mode === 'login' && 'Sign In'}
+                    {mode === 'recover' && 'Send Recovery Link'}
+                    {mode === 'mfa' && 'Verify MFA Code'}
+                  </Button>
+                </form>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3 text-xs text-[var(--text-muted)]">
+                  {mode !== 'login' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        setMode('login');
+                      }}
+                      className="hover:text-[var(--accent-neon)]"
+                    >
+                      Back to Sign In
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        setMode('recover');
+                      }}
+                      className="hover:text-[var(--accent-neon)]"
+                    >
+                      Forgot Password?
+                    </button>
+                  )}
+                  <span className="inline-flex items-center gap-1 text-[11px]">
+                    <KeyRound className="h-3 w-3 text-[var(--accent-neon)]" />
+                    No public Admin signup
+                  </span>
+                </div>
+              </CardBody>
+            </Card>
+
+            <div className="flex items-start gap-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 p-3.5 text-xs text-[var(--text-secondary)]">
+              <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-neon)]" />
+              <span>
+                End users register and chat privately inside the <strong>AI Controller Flutter Mobile App</strong>. This web portal is strictly for the single Super Admin.
+              </span>
             </div>
-          </CardBody>
-        </Card>
+          </div>
+        </div>
       </div>
     </div>
   );

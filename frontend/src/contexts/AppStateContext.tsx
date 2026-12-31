@@ -4,8 +4,14 @@ import {
   DEFAULT_CONSENT_DEFINITIONS,
   DEFAULT_USER_SETTINGS,
 } from '../data/defaults';
-import { apiClient, ApiClientError, checkBackendHealth, type BackendHealthStatus } from '../services/apiClient';
-import { signOutSession } from '../services/supabaseAuth';
+import { apiClient, ApiClientError, checkBackendHealth, clearApiCache, type BackendHealthStatus } from '../services/apiClient';
+import {
+  clearAuthSession,
+  isSupabaseAuthConfigured,
+  loadAuthSession,
+  refreshAuthSession,
+  signOutSession,
+} from '../services/supabaseAuth';
 import type {
   AIConfiguration,
   AIModel,
@@ -35,11 +41,17 @@ interface AppStateProviderProps {
 }
 
 export function AppStateProvider({ children, initialSession }: AppStateProviderProps) {
+  const restoredSession = !initialSession ? loadAuthSession() : null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const restoredValid = Boolean(
+    restoredSession &&
+      (restoredSession.expiresAt === 0 || restoredSession.expiresAt > nowSec + 30),
+  );
   const [isAuthenticated, setAuthenticated] = useState(
-    initialSession?.isAuthenticated ?? false,
+    initialSession?.isAuthenticated ?? Boolean(restoredSession && (restoredValid || restoredSession.refreshToken)),
   );
   const [accessToken, setAccessToken] = useState<string | null>(
-    initialSession?.accessToken ?? null,
+    initialSession?.accessToken ?? (restoredValid ? restoredSession!.accessToken : null),
   );
   const [backendHealth, setBackendHealth] = useState<BackendHealthStatus>({ online: false });
   const [isLoadingData, setIsLoadingData] = useState(false);
@@ -63,6 +75,44 @@ export function AppStateProvider({ children, initialSession }: AppStateProviderP
   const [userSettings, setUserSettings] = useState<UserSettings>(DEFAULT_USER_SETTINGS);
 
   const isLiveMode = Boolean(accessToken && backendHealth.online);
+
+  // Restore / silently refresh expired persisted Supabase session on reload
+  useEffect(() => {
+    if (initialSession || accessToken) return;
+    const saved = loadAuthSession();
+    if (!saved) return;
+    const now = Math.floor(Date.now() / 1000);
+    if (saved.expiresAt === 0 || saved.expiresAt > now + 30) {
+      setAccessToken(saved.accessToken);
+      setAuthenticated(true);
+      setUserSettings((prev) => ({
+        ...prev,
+        email: saved.user.email || prev.email,
+        fullName: saved.user.fullName || prev.fullName || 'Super Admin',
+      }));
+      return;
+    }
+    if (saved.refreshToken && isSupabaseAuthConfigured) {
+      refreshAuthSession(saved.refreshToken)
+        .then((refreshed) => {
+          setAccessToken(refreshed.accessToken);
+          setAuthenticated(true);
+          setUserSettings((prev) => ({
+            ...prev,
+            email: refreshed.user.email || prev.email,
+            fullName: refreshed.user.fullName || prev.fullName || 'Super Admin',
+          }));
+        })
+        .catch(() => {
+          clearAuthSession();
+          setAccessToken(null);
+          setAuthenticated(false);
+        });
+    } else {
+      clearAuthSession();
+      setAuthenticated(false);
+    }
+  }, [accessToken, initialSession]);
 
   useEffect(() => {
     if (isAuthenticated && accessToken) return;
@@ -268,6 +318,27 @@ export function AppStateProvider({ children, initialSession }: AppStateProviderP
       let securityRes: NonNullable<BootstrapPayload['security_overview']>;
       let consentRows: NonNullable<BootstrapPayload['consents']>;
 
+      // Fast 2-call Admin Console hydration (avoids loading unused private user chat/task/device tables)
+      const [health, fastEnt] = await Promise.all([
+        checkBackendHealth(),
+        apiClient.get<UserEntitlements>('/me/entitlements', accessToken),
+      ]);
+      setBackendHealth(health);
+      if (!health.online) {
+        setBackendError(
+          'FastAPI backend is unreachable at http://127.0.0.1:8000. Start uvicorn and check CORS settings.',
+        );
+        return;
+      }
+      if (fastEnt) {
+        setEntitlements(fastEnt);
+        setUserSettings((prev) => ({
+          ...prev,
+          email: fastEnt.user.email || prev.email,
+          fullName: prev.fullName || (fastEnt.user.role === 'admin' ? 'Super Admin' : fastEnt.user.email.split('@')[0]),
+        }));
+        return;
+      }
       const bootstrapRes = await apiClient.get<BootstrapPayload>('/bootstrap', accessToken);
       if (bootstrapRes && bootstrapRes.health && Array.isArray(bootstrapRes.providers)) {
         setBackendHealth({
@@ -570,6 +641,8 @@ export function AppStateProvider({ children, initialSession }: AppStateProviderP
     if (accessToken) {
       await signOutSession(accessToken);
     }
+    clearAuthSession();
+    clearApiCache();
     setAccessToken(null);
     setAuthenticated(false);
     setBackendError(null);

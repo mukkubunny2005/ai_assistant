@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
 import httpx
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.errors import AppError, ForbiddenError
@@ -196,7 +196,16 @@ def get_app_bootstrap(
         rows = (
             s.query(AIModel)
             .join(AIProvider, AIModel.provider_id == AIProvider.id)
-            .filter(or_(AIModel.user_id == uid, AIProvider.is_global_admin_managed.is_(True)))
+            .filter(
+                or_(
+                    AIModel.user_id == uid,
+                    and_(
+                        AIProvider.is_global_admin_managed.is_(True),
+                        AIModel.source == "manual",
+                        AIModel.is_enabled.is_(True),
+                    ),
+                )
+            )
             .order_by(AIModel.created_at.desc())
             .all()
         )

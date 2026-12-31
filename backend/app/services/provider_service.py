@@ -320,7 +320,19 @@ async def run_provider_connection_test(
     )
     adapter = get_provider_adapter(provider.provider_type, provider.base_url)
 
-    result = await adapter.test_connection(api_key, model_identifier=model_identifier)
+    # When testing a provider that already has an added model, automatically send "hello" to it.
+    effective_model_id = model_identifier
+    if not effective_model_id:
+        candidate = (
+            db.query(AIModel)
+            .filter(AIModel.provider_id == provider.id, AIModel.source == "manual")
+            .order_by(AIModel.is_default.desc(), AIModel.is_enabled.desc(), AIModel.created_at.desc())
+            .first()
+        )
+        if candidate is not None:
+            effective_model_id = candidate.model_identifier
+
+    result = await adapter.test_connection(api_key, model_identifier=effective_model_id)
     now = datetime.now(timezone.utc)
 
     provider.last_tested_at = now
@@ -331,12 +343,12 @@ async def run_provider_connection_test(
     cred.validation_status = "valid" if result.success else "invalid"
     cred.last_error_summary = None if result.success else result.summary
 
-    if model_identifier:
+    if effective_model_id:
         model_row = (
             db.query(AIModel)
             .filter(
                 AIModel.provider_id == provider.id,
-                AIModel.model_identifier == model_identifier,
+                AIModel.model_identifier == effective_model_id,
             )
             .first()
         )
@@ -360,7 +372,7 @@ async def run_provider_connection_test(
         user_id=user_id,
         provider_id=provider.id,
         credential_id=cred.id,
-        model_identifier=model_identifier,
+        model_identifier=effective_model_id,
         test_type="connection",
         status="success" if result.success else "failed",
         latency_ms=result.latency_ms,
@@ -420,17 +432,23 @@ async def discover_provider_models(
         provider.last_tested_at = now
         provider.last_error_summary = None
 
-        discovered_model_ids: set[str] = set()
-        for info in result.models:
-            existing = (
-                db.query(AIModel)
-                .filter(
-                    AIModel.user_id == user_id,
-                    AIModel.provider_id == provider.id,
-                    AIModel.model_identifier == info.model_identifier,
-                )
-                .first()
+        existing_models = (
+            db.query(AIModel)
+            .filter(
+                AIModel.user_id == user_id,
+                AIModel.provider_id == provider.id,
             )
+            .all()
+        )
+        existing_by_identifier = {m.model_identifier: m for m in existing_models}
+        seen_identifiers: set[str] = set()
+        new_models: list[AIModel] = []
+
+        for info in result.models:
+            if info.model_identifier in seen_identifiers:
+                continue
+            seen_identifiers.add(info.model_identifier)
+            existing = existing_by_identifier.get(info.model_identifier)
             if existing:
                 existing.display_name = info.display_name
                 existing.capabilities = info.capabilities
@@ -456,52 +474,47 @@ async def discover_provider_models(
                     last_discovered_at=now,
                 )
                 db.add(model_row)
-                db.flush()
+                new_models.append(model_row)
+                existing_by_identifier[info.model_identifier] = model_row
             saved_models.append(model_row)
-            discovered_model_ids.add(model_row.id)
 
-            access = (
-                db.query(ApiKeyModelAccess)
-                .filter(
-                    ApiKeyModelAccess.credential_id == cred.id,
-                    ApiKeyModelAccess.model_id == model_row.id,
-                )
-                .first()
+        if new_models:
+            db.flush()
+
+        discovered_model_ids = {m.id for m in saved_models}
+        existing_access_rows = (
+            db.query(ApiKeyModelAccess)
+            .filter(
+                ApiKeyModelAccess.credential_id == cred.id,
+                ApiKeyModelAccess.provider_id == provider.id,
             )
+            .all()
+        )
+        access_by_model_id = {row.model_id: row for row in existing_access_rows}
+
+        for model_row in saved_models:
+            access = access_by_model_id.get(model_row.id)
             if access:
                 access.is_accessible = True
                 access.last_discovered_at = now
                 access.last_error_summary = None
             else:
-                db.add(
-                    ApiKeyModelAccess(
-                        user_id=user_id,
-                        provider_id=provider.id,
-                        credential_id=cred.id,
-                        model_id=model_row.id,
-                        is_accessible=True,
-                        last_discovered_at=now,
-                    )
+                new_access = ApiKeyModelAccess(
+                    user_id=user_id,
+                    provider_id=provider.id,
+                    credential_id=cred.id,
+                    model_id=model_row.id,
+                    is_accessible=True,
+                    last_discovered_at=now,
                 )
+                db.add(new_access)
+                access_by_model_id[model_row.id] = new_access
 
         # Reflect API-key-specific model differences across discovered models for this provider.
-        unlisted_query = db.query(AIModel).filter(
-            AIModel.user_id == user_id,
-            AIModel.provider_id == provider.id,
-            AIModel.source == "discovered",
-        )
-        if discovered_model_ids:
-            unlisted_query = unlisted_query.filter(AIModel.id.notin_(discovered_model_ids))
-
-        for missing_model in unlisted_query.all():
-            existing_link = (
-                db.query(ApiKeyModelAccess)
-                .filter(
-                    ApiKeyModelAccess.credential_id == cred.id,
-                    ApiKeyModelAccess.model_id == missing_model.id,
-                )
-                .first()
-            )
+        for missing_model in existing_models:
+            if missing_model.source != "discovered" or missing_model.id in discovered_model_ids:
+                continue
+            existing_link = access_by_model_id.get(missing_model.id)
             if existing_link:
                 existing_link.is_accessible = False
                 existing_link.last_error_summary = "Not listed for this API key during latest fetch."
@@ -534,7 +547,5 @@ async def discover_provider_models(
     )
     db.add(log)
     db.commit()
-    for m in saved_models:
-        db.refresh(m)
     db.refresh(log)
     return log, saved_models

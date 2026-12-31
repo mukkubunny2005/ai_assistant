@@ -19,6 +19,16 @@ def test_trial_creation_anti_repeat_and_utc_expiry_downgrade(client, auth_header
     assert body["is_trial"] is True
     assert body["plan"]["slug"] == "pro"
     assert body["trial_seconds_remaining"] > 0
+    assert body["effective_features"]["phone_control"] is True
+
+    # Phone control authorization succeeds during active Pro trial
+    pc_trial = client.post(
+        "/api/v1/phone-control/authorize",
+        headers=auth_headers_user_a,
+        json={"action_type": "open_app", "target": "settings"},
+    )
+    assert pc_trial.status_code == 200
+    assert pc_trial.json()["authorized"] is True
 
     # User creates conversation & memory during trial
     mem = client.post(
@@ -56,6 +66,15 @@ def test_trial_creation_anti_repeat_and_utc_expiry_downgrade(client, auth_header
     assert after_body["effective_features"]["ai_chat"] is True
     assert after_body["effective_features"]["automations"] is False
     assert after_body["effective_features"]["excel_export"] is False
+    assert after_body["effective_features"]["phone_control"] is False
+
+    # Phone control is blocked server-side after subscription expiry
+    pc_blocked = client.post(
+        "/api/v1/phone-control/authorize",
+        headers=auth_headers_user_a,
+        json={"action_type": "open_app", "target": "settings"},
+    )
+    assert pc_blocked.status_code == 403
 
     # Preserved data remains accessible on Free plan
     assert len(client.get("/api/v1/conversations", headers=auth_headers_user_a).json()) == 1

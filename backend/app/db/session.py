@@ -47,11 +47,11 @@ def seed_platform_defaults(db: Session) -> None:
     """Idempotently seed Free, Pro, Premium plans and global_app_controls."""
     global _DEFAULTS_SEEDED_AT
     is_sqlite_bind = bool(db.bind and db.bind.dialect.name == "sqlite")
-    if not is_sqlite_bind and (time.monotonic() - _DEFAULTS_SEEDED_AT) < 600:
+    if not is_sqlite_bind and (time.monotonic() - _DEFAULTS_SEEDED_AT) < 3600:
         return
 
     with _SEED_LOCK:
-        if not is_sqlite_bind and (time.monotonic() - _DEFAULTS_SEEDED_AT) < 600:
+        if not is_sqlite_bind and (time.monotonic() - _DEFAULTS_SEEDED_AT) < 3600:
             return
         from app.models.entities import GlobalAppControl, SubscriptionPlan
 
@@ -79,6 +79,7 @@ def seed_platform_defaults(db: Session) -> None:
                     "automations": False,
                     "excel_export": False,
                     "priority_models": False,
+                    "phone_control": False,
                 },
                 "is_active": True,
                 "sort_order": 1,
@@ -101,6 +102,7 @@ def seed_platform_defaults(db: Session) -> None:
                     "automations": True,
                     "excel_export": True,
                     "priority_models": False,
+                    "phone_control": True,
                 },
                 "is_active": True,
                 "sort_order": 2,
@@ -123,6 +125,7 @@ def seed_platform_defaults(db: Session) -> None:
                     "automations": True,
                     "excel_export": True,
                     "priority_models": True,
+                    "phone_control": True,
                 },
                 "is_active": True,
                 "sort_order": 3,
@@ -136,6 +139,10 @@ def seed_platform_defaults(db: Session) -> None:
                 changed = True
 
         if changed:
+            db.commit()
+
+        from app.db.blueprint_seed import seed_blueprint_defaults
+        if seed_blueprint_defaults(db):
             db.commit()
         if not is_sqlite_bind:
             _DEFAULTS_SEEDED_AT = time.monotonic()
@@ -188,6 +195,7 @@ def init_local_tables_if_sqlite() -> None:
     """Create schema automatically when using local SQLite fallback/test database."""
     if db_url.startswith("sqlite"):
         from app.models import entities  # noqa: F401
+        from app.models import blueprint_entities  # noqa: F401
         Base.metadata.create_all(bind=engine)
         with SessionLocal() as db:
             seed_platform_defaults(db)

@@ -40,6 +40,11 @@ html.dark {
   box-sizing: border-box;
 }
 
+html,
+body {
+  touch-action: pan-x pan-y;
+}
+
 body {
   margin: 0;
   min-height: 100vh;
@@ -69,6 +74,28 @@ code, pre, .font-mono {
 .surface-elevated {
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
+}
+
+.glass-panel {
+  background: var(--bg-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--glow-shadow);
+}
+
+.hero-gradient {
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.22), rgba(147, 51, 234, 0.14) 52%, rgba(56, 189, 248, 0.08));
+  border: 1px solid var(--border-strong);
+}
+
+@keyframes fadeSlideIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-fade-in {
+  animation: fadeSlideIn 260ms ease-out both;
 }
 
 .neon-focus:focus-visible {
