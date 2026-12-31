@@ -1,13 +1,10 @@
 ﻿import 'dart:async';
-import 'dart:ui';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/theme/app_colors.dart';
-import '../../core/widgets/luxury_widgets.dart';
-
-/// Full-bleed futuristic Splash / Entry Screen showcasing `splash_entry_hero.jpg`
-/// with editable native typography, frosted glass status pill, and non-blocking launch.
+/// Ice Blue + Silver AI Assistant Splash Screen matching the approved mascot reference.
+/// Supports both Dark and Light themes, battery-efficient animations, and safe startup fallback.
 class SplashScreen extends StatefulWidget {
   final Future<void> Function()? onInitialize;
   final VoidCallback? onReady;
@@ -17,22 +14,19 @@ class SplashScreen extends StatefulWidget {
     super.key,
     this.onInitialize,
     this.onReady,
-    this.minimumDuration = const Duration(milliseconds: 1400),
+    this.minimumDuration = const Duration(milliseconds: 1200),
   });
 
   @override
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen>
-    with TickerProviderStateMixin {
+class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMixin {
   late final AnimationController _entranceController;
-  late final AnimationController _ambientController;
-
+  late final AnimationController _spinController;
   late final Animation<double> _fadeAnimation;
-  late final Animation<double> _slideAnimation;
+  late final Animation<double> _scaleAnimation;
 
-  String _statusMessage = 'Initializing AI Controller...';
   bool _hasError = false;
   bool _dispatchedReady = false;
 
@@ -42,19 +36,21 @@ class _SplashScreenState extends State<SplashScreen>
 
     _entranceController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 900),
+      duration: const Duration(milliseconds: 850),
     );
     _fadeAnimation = CurvedAnimation(
       parent: _entranceController,
       curve: Curves.easeOutCubic,
     );
-    _slideAnimation = Tween<double>(begin: 18, end: 0).animate(
+    _scaleAnimation = Tween<double>(begin: 0.94, end: 1.0).animate(
       CurvedAnimation(parent: _entranceController, curve: Curves.easeOutCubic),
     );
-    _ambientController = AnimationController(
+
+    // Single lightweight controller drives the dual-arc ring loader and gentle float sheen.
+    _spinController = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 7),
-    )..repeat(reverse: true);
+      duration: const Duration(milliseconds: 1500),
+    )..repeat();
 
     _entranceController.forward();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -70,10 +66,7 @@ class _SplashScreenState extends State<SplashScreen>
 
   Future<void> _runBootstrap() async {
     if (!mounted) return;
-    setState(() {
-      _hasError = false;
-      _statusMessage = 'Initializing AI Controller...';
-    });
+    setState(() => _hasError = false);
 
     final start = DateTime.now();
     try {
@@ -87,255 +80,198 @@ class _SplashScreenState extends State<SplashScreen>
       _completeSplash();
     } catch (_) {
       if (!mounted) return;
-      setState(() {
-        _hasError = true;
-        _statusMessage = 'Startup check failed. Tap Retry.';
-      });
+      setState(() => _hasError = true);
     }
   }
 
   @override
   void dispose() {
     _entranceController.dispose();
-    _ambientController.dispose();
+    _spinController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgAsset = isDark
+        ? 'assets/images/splash_mascot_dark.jpg'
+        : 'assets/images/splash_mascot_light.jpg';
+    final fallbackBg = isDark ? const Color(0xFF020B1F) : const Color(0xFFF4FAFF);
+    final taglineColor = isDark ? const Color(0xFFDCE8F7) : const Color(0xFF475569);
+    final lineColor = isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8);
+
     return Scaffold(
-      backgroundColor: const Color(0xFF050312),
+      backgroundColor: fallbackBg,
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Full-bleed generated hero art with gentle breathing zoom
-          AnimatedBuilder(
-            animation: _ambientController,
-            builder: (_, child) {
-              final scale = 1.0 + (_ambientController.value * 0.045);
-              return Transform.scale(scale: scale, child: child);
-            },
-            child: Image.asset(
-              'assets/images/splash_entry_hero.jpg',
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => const LuxuryAuroraBackdrop(
-                child: Center(
-                  child: LuxuryOrbVisualizer(progress: 0.25, size: 220),
+          // Full-bleed mascot, corner ribbons, halo ring & holographic floor pedestal
+          FadeTransition(
+            opacity: _fadeAnimation,
+            child: ScaleTransition(
+              scale: _scaleAnimation,
+              child: Image.asset(
+                bgAsset,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: isDark
+                          ? const [Color(0xFF020B1F), Color(0xFF04183D), Color(0xFF020B1F)]
+                          : const [Color(0xFFF4FAFF), Color(0xFFE0F2FE), Color(0xFFF8FBFF)],
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
 
-          // Subtle top & bottom cosmic vignettes keeping the center core crystal-clear
-          const DecoratedBox(
+          // Soft lower-area legibility scrim keeping the mascot crystal-clear
+          DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                stops: [0.0, 0.28, 0.68, 1.0],
-                colors: [
-                  Color(0xB8050312),
-                  Color(0x22050312),
-                  Color(0x26050312),
-                  Color(0xDD050312),
-                ],
+                stops: const [0.0, 0.56, 0.78, 1.0],
+                colors: isDark
+                    ? const [
+                        Color(0x00020B1F),
+                        Color(0x00020B1F),
+                        Color(0x88020B1F),
+                        Color(0xCC020B1F),
+                      ]
+                    : const [
+                        Color(0x00F4FAFF),
+                        Color(0x00F4FAFF),
+                        Color(0x70F4FAFF),
+                        Color(0xB8F4FAFF),
+                      ],
               ),
             ),
           ),
 
-          // Editable native UI overlays
+          // Native crisp editable title, tagline & dual-arc rotating loader
           SafeArea(
-            child: AnimatedBuilder(
-              animation: _entranceController,
-              builder: (_, child) => Opacity(
-                opacity: _fadeAnimation.value,
-                child: Transform.translate(
-                  offset: Offset(0, _slideAnimation.value),
-                  child: child,
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Column(
-                  children: [
-                    const SizedBox(height: 36),
-                    // Top badge
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF140D2E).withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: const Color(0xFF60A5FA).withValues(alpha: 0.45),
-                        ),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.auto_awesome_rounded, size: 13, color: Color(0xFF38BDF8)),
-                          SizedBox(width: 6),
-                          Text(
-                            'PERSONAL AI PLATFORM',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 1.8,
-                              color: Color(0xFFE0E7FF),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    // Brand headline
-                    ShaderMask(
-                      shaderCallback: (bounds) => const LinearGradient(
-                        colors: [Color(0xFFFFFFFF), Color(0xFFC4B5FD), Color(0xFF60A5FA)],
-                      ).createShader(bounds),
-                      child: const Text(
-                        'AI CONTROLLER',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 32,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 5.0,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'INTELLIGENCE  •  PRIVACY  •  CONTROL',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 2.6,
-                        color: const Color(0xFFC4B5FD).withValues(alpha: 0.88),
-                      ),
-                    ),
+            child: FadeTransition(
+              opacity: _fadeAnimation,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 26),
+                    child: Column(
+                      children: [
+                        // Keep the upper ~61% unobstructed for the floating AI mascot & pedestal
+                        SizedBox(height: constraints.maxHeight * 0.61),
 
-                    // Leave center completely clear so the crystal AI core shines
-                    const Spacer(),
+                        // "AI Assistant" wordmark with curved ice-blue swoosh & 4-point star
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: _AiAssistantWordmark(isDark: isDark),
+                        ),
+                        const SizedBox(height: 12),
 
-                    // Bottom frosted glass status capsule
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(24),
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                        child: Container(
-                          width: double.infinity,
-                          constraints: const BoxConstraints(maxWidth: 360),
-                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF0E0922).withValues(alpha: 0.72),
-                            borderRadius: BorderRadius.circular(24),
-                            border: Border.all(
-                              color: (_hasError ? AppColors.error : const Color(0xFF8B5CF6))
-                                  .withValues(alpha: 0.45),
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: const Color(0xFF7C3AED).withValues(alpha: 0.25),
-                                blurRadius: 24,
-                                offset: const Offset(0, 8),
+                        // Hairline-flanked tagline
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: Container(
+                                height: 0.9,
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [Colors.transparent, lineColor],
+                                  ),
+                                ),
                               ),
-                            ],
-                          ),
-                          child: Column(
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              child: Text(
+                                'Your Intelligent Personal Assistant',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontStyle: FontStyle.italic,
+                                  fontWeight: FontWeight.w500,
+                                  letterSpacing: 0.25,
+                                  color: taglineColor,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Container(
+                                height: 0.9,
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [lineColor, Colors.transparent],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        const Spacer(),
+
+                        // Minimal rotating dual-arc ring (half silver, half glowing ice-blue)
+                        if (!_hasError)
+                          AnimatedBuilder(
+                            animation: _spinController,
+                            builder: (_, _) => CustomPaint(
+                              size: const Size(52, 52),
+                              painter: _DualArcSpinnerPainter(
+                                angle: _spinController.value * math.pi * 2,
+                                isDark: isDark,
+                              ),
+                            ),
+                          )
+                        else
+                          Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              Text(
+                                'Startup check failed. Tap Retry.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
-                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  if (_hasError)
-                                    const Icon(Icons.error_outline_rounded,
-                                        size: 18, color: AppColors.error)
-                                  else
-                                    const SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        valueColor: AlwaysStoppedAnimation<Color>(
-                                          Color(0xFF60A5FA),
-                                        ),
-                                      ),
+                                  TextButton(
+                                    onPressed: _runBootstrap,
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: const Color(0xFF38BDF8),
                                     ),
-                                  const SizedBox(width: 12),
-                                  Flexible(
-                                    child: Text(
-                                      _statusMessage,
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        letterSpacing: 0.25,
-                                      ),
+                                    child: const Text('Retry',
+                                        style: TextStyle(fontWeight: FontWeight.w700)),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  TextButton(
+                                    onPressed: _completeSplash,
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: taglineColor,
                                     ),
+                                    child: const Text('Continue',
+                                        style: TextStyle(fontWeight: FontWeight.w700)),
                                   ),
                                 ],
                               ),
-                              if (!_hasError) ...[
-                                const SizedBox(height: 12),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(999),
-                                  child: AnimatedBuilder(
-                                    animation: _ambientController,
-                                    builder: (_, _) => LinearProgressIndicator(
-                                      value: null,
-                                      minHeight: 3,
-                                      backgroundColor: Colors.white.withValues(alpha: 0.12),
-                                      valueColor: AlwaysStoppedAnimation<Color>(
-                                        Color.lerp(
-                                              const Color(0xFF9333EA),
-                                              const Color(0xFF38BDF8),
-                                              _ambientController.value,
-                                            ) ??
-                                            const Color(0xFF9333EA),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ] else ...[
-                                const SizedBox(height: 12),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    TextButton(
-                                      onPressed: _runBootstrap,
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: const Color(0xFF38BDF8),
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 14, vertical: 6),
-                                      ),
-                                      child: const Text('Retry',
-                                          style: TextStyle(fontWeight: FontWeight.w700)),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    TextButton(
-                                      onPressed: _completeSplash,
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: const Color(0xFFC4B5FD),
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 14, vertical: 6),
-                                      ),
-                                      child: const Text('Continue',
-                                          style: TextStyle(fontWeight: FontWeight.w700)),
-                                    ),
-                                  ],
-                                ),
-                              ],
                             ],
                           ),
-                        ),
-                      ),
+
+                        SizedBox(height: (constraints.maxHeight * 0.08).clamp(24.0, 64.0)),
+                      ],
                     ),
-                    const SizedBox(height: 36),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
           ),
@@ -343,4 +279,187 @@ class _SplashScreenState extends State<SplashScreen>
       ),
     );
   }
+}
+
+class _AiAssistantWordmark extends StatelessWidget {
+  final bool isDark;
+
+  const _AiAssistantWordmark({required this.isDark});
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      header: true,
+      label: 'AI Assistant',
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              ShaderMask(
+                shaderCallback: (bounds) => LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: isDark
+                      ? const [Color(0xFF67E8F9), Color(0xFF0EA5E9), Color(0xFF38BDF8)]
+                      : const [Color(0xFF0284C7), Color(0xFF0EA5E9), Color(0xFF38BDF8)],
+                ).createShader(bounds),
+                child: const Text(
+                  'AI ',
+                  style: TextStyle(
+                    fontSize: 44,
+                    fontWeight: FontWeight.w900,
+                    fontStyle: FontStyle.italic,
+                    letterSpacing: -0.5,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              ShaderMask(
+                shaderCallback: (bounds) => LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: isDark
+                      ? const [Color(0xFFFFFFFF), Color(0xFFCBD5E1)]
+                      : const [Color(0xFF0F172A), Color(0xFF334155)],
+                ).createShader(bounds),
+                child: const Text(
+                  'Assistant',
+                  style: TextStyle(
+                    fontSize: 41,
+                    fontWeight: FontWeight.w700,
+                    fontStyle: FontStyle.italic,
+                    letterSpacing: -0.4,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          // Delicate curved ice-blue swoosh + 4-point star sparkle over the 't'
+          Positioned(
+            top: -8,
+            right: -12,
+            child: CustomPaint(
+              size: const Size(118, 28),
+              painter: _SparkleSwooshPainter(isDark: isDark),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SparkleSwooshPainter extends CustomPainter {
+  final bool isDark;
+
+  const _SparkleSwooshPainter({required this.isDark});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final arcPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round
+      ..shader = LinearGradient(
+        colors: [
+          Colors.transparent,
+          (isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0EA5E9)).withValues(alpha: 0.9),
+          isDark ? const Color(0xFFE0F2FE) : const Color(0xFF38BDF8),
+        ],
+      ).createShader(Offset.zero & size);
+
+    final path = Path()
+      ..moveTo(4, size.height * 0.85)
+      ..quadraticBezierTo(size.width * 0.56, 2, size.width - 14, size.height * 0.55);
+    canvas.drawPath(path, arcPaint);
+
+    // Minimal 4-point sparkle star
+    final center = Offset(size.width - 11, size.height * 0.55);
+    const outer = 9.0;
+    const inner = 2.4;
+    final star = Path();
+    for (var i = 0; i < 8; i++) {
+      final r = i.isEven ? outer : inner;
+      final theta = (i * math.pi / 4) - math.pi / 2;
+      final pt = Offset(center.dx + math.cos(theta) * r, center.dy + math.sin(theta) * r);
+      if (i == 0) {
+        star.moveTo(pt.dx, pt.dy);
+      } else {
+        star.lineTo(pt.dx, pt.dy);
+      }
+    }
+    star.close();
+    canvas.drawPath(
+      star,
+      Paint()..color = isDark ? const Color(0xFFE0F2FE) : const Color(0xFF0284C7),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _SparkleSwooshPainter oldDelegate) =>
+      oldDelegate.isDark != isDark;
+}
+
+class _DualArcSpinnerPainter extends CustomPainter {
+  final double angle;
+  final bool isDark;
+
+  const _DualArcSpinnerPainter({required this.angle, required this.isDark});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (size.shortestSide - 6) / 2;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+
+    // Soft outer halo behind the glowing ice-blue arc
+    canvas.drawArc(
+      rect,
+      angle,
+      math.pi * 0.92,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 6
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5)
+        ..color = (isDark ? const Color(0xFF38BDF8) : const Color(0xFF0EA5E9))
+            .withValues(alpha: 0.45),
+    );
+
+    // Glowing ice-blue arc
+    canvas.drawArc(
+      rect,
+      angle,
+      math.pi * 0.92,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.2
+        ..strokeCap = StrokeCap.round
+        ..color = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7),
+    );
+
+    // Opposite metallic silver arc
+    canvas.drawArc(
+      rect,
+      angle + math.pi * 1.05,
+      math.pi * 0.85,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6
+        ..strokeCap = StrokeCap.round
+        ..color = isDark ? const Color(0xFFE2E8F0) : const Color(0xFF94A3B8),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _DualArcSpinnerPainter oldDelegate) =>
+      oldDelegate.angle != angle || oldDelegate.isDark != isDark;
 }

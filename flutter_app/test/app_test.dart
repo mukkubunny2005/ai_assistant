@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   group('SplashScreen', () {
-    testWidgets('displays AI CONTROLLER branding and triggers onReady after init', (tester) async {
+    testWidgets('displays AI Assistant branding and triggers onReady after init', (tester) async {
       bool initialized = false;
       bool ready = false;
 
@@ -26,8 +26,9 @@ void main() {
         ),
       );
 
-      expect(find.text('AI CONTROLLER'), findsOneWidget);
-      expect(find.text('Initializing AI Controller...'), findsOneWidget);
+      expect(find.text('AI '), findsOneWidget);
+      expect(find.text('Assistant'), findsOneWidget);
+      expect(find.text('Your Intelligent Personal Assistant'), findsOneWidget);
 
       await tester.pump(const Duration(milliseconds: 120));
       expect(initialized, isTrue);
