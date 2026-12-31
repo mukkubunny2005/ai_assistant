@@ -1,12 +1,13 @@
 ﻿import 'dart:async';
+import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/luxury_widgets.dart';
 
-/// Luxury Obsidian Atelier Splash Screen — feather-light 60fps custom-painted crystal orb
-/// with guaranteed non-blocking navigation so startup can never get stuck.
+/// Full-bleed futuristic Splash / Entry Screen showcasing `splash_entry_hero.jpg`
+/// with editable native typography, frosted glass status pill, and non-blocking launch.
 class SplashScreen extends StatefulWidget {
   final Future<void> Function()? onInitialize;
   final VoidCallback? onReady;
@@ -26,10 +27,10 @@ class SplashScreen extends StatefulWidget {
 class _SplashScreenState extends State<SplashScreen>
     with TickerProviderStateMixin {
   late final AnimationController _entranceController;
-  late final AnimationController _orbController;
+  late final AnimationController _ambientController;
 
   late final Animation<double> _fadeAnimation;
-  late final Animation<double> _scaleAnimation;
+  late final Animation<double> _slideAnimation;
 
   String _statusMessage = 'Initializing AI Controller...';
   bool _hasError = false;
@@ -41,19 +42,19 @@ class _SplashScreenState extends State<SplashScreen>
 
     _entranceController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 850),
+      duration: const Duration(milliseconds: 900),
     );
     _fadeAnimation = CurvedAnimation(
       parent: _entranceController,
-      curve: Curves.easeOut,
+      curve: Curves.easeOutCubic,
     );
-    _scaleAnimation = Tween<double>(begin: 0.9, end: 1.0).animate(
+    _slideAnimation = Tween<double>(begin: 18, end: 0).animate(
       CurvedAnimation(parent: _entranceController, curve: Curves.easeOutCubic),
     );
-    _orbController = AnimationController(
+    _ambientController = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 12),
-    )..repeat();
+      duration: const Duration(seconds: 7),
+    )..repeat(reverse: true);
 
     _entranceController.forward();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -96,168 +97,249 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   void dispose() {
     _entranceController.dispose();
-    _orbController.dispose();
+    _ambientController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.background,
-      body: LuxuryAuroraBackdrop(
-        child: SafeArea(
-          child: FadeTransition(
-            opacity: _fadeAnimation,
-            child: ScaleTransition(
-              scale: _scaleAnimation,
+      backgroundColor: const Color(0xFF050312),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Full-bleed generated hero art with gentle breathing zoom
+          AnimatedBuilder(
+            animation: _ambientController,
+            builder: (_, child) {
+              final scale = 1.0 + (_ambientController.value * 0.045);
+              return Transform.scale(scale: scale, child: child);
+            },
+            child: Image.asset(
+              'assets/images/splash_entry_hero.jpg',
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => const LuxuryAuroraBackdrop(
+                child: Center(
+                  child: LuxuryOrbVisualizer(progress: 0.25, size: 220),
+                ),
+              ),
+            ),
+          ),
+
+          // Subtle top & bottom cosmic vignettes keeping the center core crystal-clear
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0.0, 0.28, 0.68, 1.0],
+                colors: [
+                  Color(0xB8050312),
+                  Color(0x22050312),
+                  Color(0x26050312),
+                  Color(0xDD050312),
+                ],
+              ),
+            ),
+          ),
+
+          // Editable native UI overlays
+          SafeArea(
+            child: AnimatedBuilder(
+              animation: _entranceController,
+              builder: (_, child) => Opacity(
+                opacity: _fadeAnimation.value,
+                child: Transform.translate(
+                  offset: Offset(0, _slideAnimation.value),
+                  child: child,
+                ),
+              ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 28),
+                padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Column(
                   children: [
-                    const SizedBox(height: 54),
-                    const LuxuryBadge(label: 'Private AI Atelier'),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 36),
+                    // Top badge
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF140D2E).withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: const Color(0xFF60A5FA).withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.auto_awesome_rounded, size: 13, color: Color(0xFF38BDF8)),
+                          SizedBox(width: 6),
+                          Text(
+                            'PERSONAL AI PLATFORM',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1.8,
+                              color: Color(0xFFE0E7FF),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    // Brand headline
                     ShaderMask(
                       shaderCallback: (bounds) => const LinearGradient(
-                        colors: [Color(0xFFFFFFFF), Color(0xFFE5C787), Color(0xFFC8B6FF)],
+                        colors: [Color(0xFFFFFFFF), Color(0xFFC4B5FD), Color(0xFF60A5FA)],
                       ).createShader(bounds),
                       child: const Text(
                         'AI CONTROLLER',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 30,
+                          fontSize: 32,
                           fontWeight: FontWeight.w900,
-                          letterSpacing: 5.5,
+                          letterSpacing: 5.0,
                           color: Colors.white,
                         ),
                       ),
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'INTELLIGENCE • PRIVACY • PRECISION',
+                      'INTELLIGENCE  •  PRIVACY  •  CONTROL',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w600,
-                        letterSpacing: 2.8,
-                        color: AppColors.textMuted.withValues(alpha: 0.9),
+                        letterSpacing: 2.6,
+                        color: const Color(0xFFC4B5FD).withValues(alpha: 0.88),
                       ),
                     ),
-                    Expanded(
-                      child: Center(
-                        child: AnimatedBuilder(
-                          animation: _orbController,
-                          builder: (_, _) {
-                            final pulse = 1.0 + 0.03 * (_orbController.value < 0.5
-                                ? _orbController.value * 2
-                                : (1.0 - _orbController.value) * 2);
-                            return Transform.scale(
-                              scale: pulse,
-                              child: Container(
-                                width: 256,
-                                height: 256,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: AppColors.champagne.withValues(alpha: 0.48),
-                                    width: 1.4,
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: AppColors.primary.withValues(alpha: 0.42),
-                                      blurRadius: 48,
-                                      spreadRadius: 4,
+
+                    // Leave center completely clear so the crystal AI core shines
+                    const Spacer(),
+
+                    // Bottom frosted glass status capsule
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(24),
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                        child: Container(
+                          width: double.infinity,
+                          constraints: const BoxConstraints(maxWidth: 360),
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0E0922).withValues(alpha: 0.72),
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(
+                              color: (_hasError ? AppColors.error : const Color(0xFF8B5CF6))
+                                  .withValues(alpha: 0.45),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF7C3AED).withValues(alpha: 0.25),
+                                blurRadius: 24,
+                                offset: const Offset(0, 8),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (_hasError)
+                                    const Icon(Icons.error_outline_rounded,
+                                        size: 18, color: AppColors.error)
+                                  else
+                                    const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        valueColor: AlwaysStoppedAnimation<Color>(
+                                          Color(0xFF60A5FA),
+                                        ),
+                                      ),
                                     ),
-                                    BoxShadow(
-                                      color: AppColors.champagne.withValues(alpha: 0.16),
-                                      blurRadius: 28,
+                                  const SizedBox(width: 12),
+                                  Flexible(
+                                    child: Text(
+                                      _statusMessage,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: 0.25,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (!_hasError) ...[
+                                const SizedBox(height: 12),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(999),
+                                  child: AnimatedBuilder(
+                                    animation: _ambientController,
+                                    builder: (_, _) => LinearProgressIndicator(
+                                      value: null,
+                                      minHeight: 3,
+                                      backgroundColor: Colors.white.withValues(alpha: 0.12),
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        Color.lerp(
+                                              const Color(0xFF9333EA),
+                                              const Color(0xFF38BDF8),
+                                              _ambientController.value,
+                                            ) ??
+                                            const Color(0xFF9333EA),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ] else ...[
+                                const SizedBox(height: 12),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    TextButton(
+                                      onPressed: _runBootstrap,
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: const Color(0xFF38BDF8),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 14, vertical: 6),
+                                      ),
+                                      child: const Text('Retry',
+                                          style: TextStyle(fontWeight: FontWeight.w700)),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    TextButton(
+                                      onPressed: _completeSplash,
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: const Color(0xFFC4B5FD),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 14, vertical: 6),
+                                      ),
+                                      child: const Text('Continue',
+                                          style: TextStyle(fontWeight: FontWeight.w700)),
                                     ),
                                   ],
                                 ),
-                                clipBehavior: Clip.antiAlias,
-                                child: Image.asset(
-                                  'assets/images/luxury_splash_orb.jpg',
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, _, _) => LuxuryOrbVisualizer(
-                                    progress: _orbController.value,
-                                    size: 248,
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
-                      decoration: BoxDecoration(
-                        color: AppColors.backgroundSecondary.withValues(alpha: 0.8),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: (_hasError ? AppColors.error : AppColors.champagne)
-                              .withValues(alpha: 0.36),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (_hasError)
-                            const Icon(Icons.error_outline_rounded, size: 18, color: AppColors.error)
-                          else
-                            const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                valueColor: AlwaysStoppedAnimation<Color>(AppColors.champagne),
-                              ),
-                            ),
-                          const SizedBox(width: 12),
-                          Flexible(
-                            child: Text(
-                              _statusMessage,
-                              style: const TextStyle(
-                                color: AppColors.textPrimary,
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 0.3,
-                              ),
-                            ),
+                              ],
+                            ],
                           ),
-                          if (_hasError) ...[
-                            const SizedBox(width: 10),
-                            TextButton(
-                              onPressed: _runBootstrap,
-                              style: TextButton.styleFrom(
-                                foregroundColor: AppColors.champagne,
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              child: const Text('Retry'),
-                            ),
-                            TextButton(
-                              onPressed: _completeSplash,
-                              style: TextButton.styleFrom(
-                                foregroundColor: AppColors.accent,
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              child: const Text('Continue'),
-                            ),
-                          ],
-                        ],
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 46),
+                    const SizedBox(height: 36),
                   ],
                 ),
               ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }
